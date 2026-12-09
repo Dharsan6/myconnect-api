@@ -142,6 +142,106 @@ Running `DemoSeeder` in `local` environment creates synthetic CRM data and print
 
 ---
 
+## Authentication & Account Endpoints (B2)
+
+All API endpoints are served under `/api/v1` and return JSON using the shared contract envelope (`contract/CONVENTIONS.md`, `contract/openapi.yaml`).
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `POST` | `/api/v1/auth/activate` | Public (`5/min` per IP + identifier) | Activate account with one-time code, set password, issue token |
+| `POST` | `/api/v1/auth/login` | Public (`5/min` per IP + identifier) | Sign in with email or `employee_code` and issue token |
+| `POST` | `/api/v1/auth/logout` | `Bearer` (`auth:sanctum`) | Revoke current token (and optionally remove `fcm_token`) |
+| `GET` | `/api/v1/me` | `Bearer` (`auth:sanctum`) | Fetch current employee `Profile` (`availability`, `pending_call_id`) |
+| `PATCH` | `/api/v1/me/availability` | `Bearer` (`auth:sanctum`) | Set `available` or `unavailable` (`on_a_call` is server-computed) |
+| `POST` | `/api/v1/me/devices` | `Bearer` (`auth:sanctum`) | Register or upsert FCM token (`android` \| `ios`) |
+| `DELETE` | `/api/v1/me/devices?fcm_token=...` | `Bearer` (`auth:sanctum`) | Remove current user's FCM token |
+
+### Example `curl` Flow (Placeholders Only)
+
+1. **Activate a seeded employee** (use the code printed locally by `DemoSeeder`):
+
+   ```bash
+   curl -s -X POST http://localhost/api/v1/auth/activate \
+     -H "Content-Type: application/json" \
+     -d '{
+       "employee_identifier": "<EMAIL_OR_EMPLOYEE_CODE>",
+       "activation_code": "<ONE_TIME_CODE>",
+       "password": "<NEW_PASSWORD_MIN_8_CHARS>",
+       "device_name": "Pixel 8"
+     }'
+   ```
+
+2. **Log in**:
+
+   ```bash
+   curl -s -X POST http://localhost/api/v1/auth/login \
+     -H "Content-Type: application/json" \
+     -d '{
+       "employee_identifier": "<EMAIL_OR_EMPLOYEE_CODE>",
+       "password": "<PASSWORD>",
+       "device_name": "Pixel 8"
+     }'
+   ```
+
+3. **Retrieve profile** using the returned Sanctum token:
+
+   ```bash
+   curl -s http://localhost/api/v1/me \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>"
+   ```
+
+4. **Change availability** (`available` or `unavailable`):
+
+   ```bash
+   curl -s -X PATCH http://localhost/api/v1/me/availability \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>" \
+     -H "Content-Type: application/json" \
+     -d '{"availability":"available"}'
+   ```
+
+5. **Register and remove an FCM device token**:
+
+   ```bash
+   curl -s -X POST http://localhost/api/v1/me/devices \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>" \
+     -H "Content-Type: application/json" \
+     -d '{"fcm_token":"<FCM_TOKEN>","platform":"android"}'
+
+   curl -s -X DELETE "http://localhost/api/v1/me/devices?fcm_token=<FCM_TOKEN>" \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>"
+   ```
+
+6. **Log out** (revokes only the current token, optionally removes `fcm_token`):
+
+   ```bash
+   curl -s -X POST http://localhost/api/v1/auth/logout \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>" \
+     -H "Content-Type: application/json" \
+     -d '{"fcm_token":"<FCM_TOKEN>"}'
+   ```
+
+### Mobile Integration Guide (Member A)
+
+- **Auth session (`POST /auth/activate`, `POST /auth/login`)**: returns `200` with `{"token":"<bearer-token>","profile":{...}}`. Store `token` securely and send `Authorization: Bearer <token>` on all protected routes.
+- **Profile shape (`GET /me`, `PATCH /me/availability`)**:
+  ```json
+  {
+    "id": "4",
+    "name": "Employee Name",
+    "role": "employee",
+    "branch": { "id": "1", "name": "Bengaluru South" },
+    "team": { "id": "1", "name": "Bengaluru Alpha Team" },
+    "extension": "101",
+    "registered_phone": "+919000000101",
+    "availability": "unavailable",
+    "pending_call_id": null
+  }
+  ```
+- **Availability**: send only `"available"` or `"unavailable"`. `"on_a_call"` is computed by the server while an active call exists and is rejected with `422 VALIDATION_FAILED` if sent by the client.
+- **Errors**: non-2xx responses use `{"error":{"code":"...","message":"...","details":{...}}}` (`UNAUTHENTICATED`, `VALIDATION_FAILED` with `details.fields`, `RATE_LIMITED`, `FORBIDDEN`, `NOT_FOUND`, `SERVER_ERROR`).
+
+---
+
 ## Health Endpoint
 
 Verify the application is reachable through Nginx:
@@ -160,10 +260,16 @@ Expected response (`200 OK`):
 
 ## Running Tests & Contract Validation
 
-Run the Pest test suite:
+Run the full Pest test suite (including authentication, security, and Spectator contract tests):
 
 ```bash
 docker compose exec app php artisan test
+```
+
+Run only authentication and account tests:
+
+```bash
+docker compose exec app php artisan test tests/Feature/Auth tests/Feature/Account tests/Feature/ApiErrorEnvelopeTest.php
 ```
 
 Validate the shared OpenAPI contract (`contract/openapi.yaml`) with Spectator:
