@@ -2,7 +2,9 @@
 
 namespace App\Services;
 
+use App\Contracts\PlivoClient;
 use App\Enums\CallDirection;
+use App\Enums\CallInitiationState;
 use App\Enums\CallStatus;
 use App\Enums\Role;
 use App\Exceptions\DispositionRequired;
@@ -108,6 +110,26 @@ class StartOutboundCall
 
             if ($hasActiveCall) {
                 throw new EmployeeBusy();
+            }
+
+            // 3b. Block while previous call has unresolved initiation or delayed B-leg reconciliation
+            $hasUnresolvedTelephonyCall = Call::query()
+                ->withoutGlobalScope(BranchScope::class)
+                ->where('employee_id', $lockedEmployee->id)
+                ->where(function ($query): void {
+                    $query->whereIn('initiation_state', [
+                        CallInitiationState::Claiming->value,
+                        CallInitiationState::Ambiguous->value,
+                    ])->orWhere(function ($q): void {
+                        $q->whereNotNull('dial_started_at')
+                            ->whereNull('b_leg_reconciled_at');
+                    });
+                })
+                ->lockForUpdate()
+                ->exists();
+
+            if ($hasUnresolvedTelephonyCall) {
+                throw new EmployeeBusy('Previous call outcome is still awaiting telephony reconciliation.');
             }
 
             if ($lockedEmployee->registered_phone === null || trim($lockedEmployee->registered_phone) === '') {

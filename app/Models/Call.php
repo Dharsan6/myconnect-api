@@ -39,6 +39,8 @@ class Call extends Model
         'initiation_claimed_at',
         'initiation_attempts',
         'initiation_error_code',
+        'dial_started_at',
+        'b_leg_reconciled_at',
         'counterparty_phone',
         'started_at',
         'answered_at',
@@ -68,6 +70,8 @@ class Call extends Model
         'initiation_claimed_at',
         'initiation_attempts',
         'initiation_error_code',
+        'dial_started_at',
+        'b_leg_reconciled_at',
     ];
 
     /**
@@ -84,6 +88,8 @@ class Call extends Model
             'initiation_attempts' => 'integer',
             'duration_seconds' => 'integer',
             'initiation_claimed_at' => 'datetime',
+            'dial_started_at' => 'datetime',
+            'b_leg_reconciled_at' => 'datetime',
             'started_at' => 'datetime',
             'answered_at' => 'datetime',
             'ended_at' => 'datetime',

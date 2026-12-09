@@ -219,6 +219,12 @@ it('does NOT require disposition when employee answers and hangs up before custo
         'Event' => 'Hangup',
     ])->assertStatus(200);
 
+    // Dial action confirms B-leg was canceled / never answered
+    postSignedPlivoWebhook($this, '/webhooks/plivo/outbound/dial-action', $call->id, [
+        'DialALegUUID' => 'a-leg-only',
+        'DialStatus' => 'cancel',
+    ])->assertStatus(200);
+
     $fresh = $call->fresh();
     expect($fresh->status)->toBe(CallStatus::Unanswered)
         ->and($fresh->answered_at)->toBeNull()

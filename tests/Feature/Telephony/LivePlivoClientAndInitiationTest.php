@@ -27,9 +27,6 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
-use Plivo\Authentication\BasicAuth;
-use Plivo\HttpClients\PlivoGuzzleHttpClient;
-use Plivo\RestClient;
 
 uses(RefreshDatabase::class);
 
@@ -40,12 +37,8 @@ function buildMockedLivePlivoClient(array $responses, array &$history = []): Liv
     $stack->push(Middleware::history($history));
 
     $guzzle = new GuzzleClient(['handler' => $stack, 'http_errors' => false]);
-    $rest = new RestClient('MA_TEST_AUTH_ID', 'test_auth_token_123');
-    $rest->client->setHttpClientHandler(
-        new PlivoGuzzleHttpClient($guzzle, new BasicAuth('MA_TEST_AUTH_ID', 'test_auth_token_123'))
-    );
 
-    return new LivePlivoClient(new PlivoWebhookUrlBuilder(), $rest);
+    return new LivePlivoClient(new PlivoWebhookUrlBuilder(), $guzzle);
 }
 
 it('disables live Plivo calling by default in automated tests', function () {
@@ -258,8 +251,8 @@ it('preserves Ambiguous state on network timeout without blind retry and allows 
     (new StartPlivoCall($call->id))->handle($live);
     expect($history)->toHaveCount(1);
 
-    // Controlled recovery resolves the ambiguous call safely without re-dialing
-    $recovered = app(RecoverAmbiguousCall::class)->recoverAsFailed($fresh);
+    // Controlled recovery requires explicit operator confirmation when Plivo termination isn't verified
+    $recovered = app(RecoverAmbiguousCall::class)->recover($fresh, operatorConfirmedNoActiveCall: true);
     expect($recovered->status)->toBe(CallStatus::Failed)
         ->and($recovered->initiation_state)->toBe(CallInitiationState::Failed);
 });

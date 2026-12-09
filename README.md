@@ -487,6 +487,14 @@ B6 adds live Plivo Voice REST API initiation (`LivePlivoClient`, disabled by def
 
 ---
 
+## Cross-Client Blocking Proof & Telephony Safeguards (B7)
+
+- **Shared Authoritative Path**: Both `POST /api/v1/calls` and the local/testing-only `POST /internal/web/calls` (via `WebOutboundCallEntryPoint`, enabled only when `APP_ENV=local|testing` and `MYCONNECT_WEB_DEMO_ENABLED=true`) delegate to `App\Services\StartOutboundCall`.
+- **Postman & Walkthrough Guide**: See [docs/b7-cross-client-demo.md](docs/b7-cross-client-demo.md), [MY-CONNECT-B7.postman_collection.json](docs/postman/MY-CONNECT-B7.postman_collection.json), and [MY-CONNECT-B7.postman_environment.json](docs/postman/MY-CONNECT-B7.postman_environment.json).
+- **Synthetic Demo Setup & Cleanup**: `php artisan demo:b7-pending-call` / `php artisan demo:b7-pending-call --cleanup` (never touches seeded demo accounts or invokes Plivo).
+
+---
+
 ## Health Endpoint
 
 Verify the application is reachable through Nginx:

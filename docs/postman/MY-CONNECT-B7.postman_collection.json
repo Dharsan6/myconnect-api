@@ -1,0 +1,331 @@
+{
+  "info": {
+    "_postman_id": "c7b7c7b7-0000-4000-8000-00000000b700",
+    "name": "MY CONNECT — B7 Cross-Client Blocking Proof",
+    "description": "Demonstrates shared StartOutboundCall locking, cross-client 409 DISPOSITION_REQUIRED blocking across mobile and internal web entry points, disposition unlocking, and cross-client client_request_id idempotency.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost" },
+    { "key": "access_token", "value": "<PASTE_DEMO_OR_LOGIN_TOKEN>" },
+    { "key": "lead_id", "value": "<DEMO_LEAD_ID>" },
+    { "key": "pending_call_id", "value": "<DEMO_PENDING_CALL_ID>" },
+    { "key": "client_request_id", "value": "" },
+    { "key": "last_call_id", "value": "" },
+    { "key": "employee_identifier", "value": "<EMPLOYEE_CODE_OR_EMAIL>" },
+    { "key": "employee_password", "value": "<PASSWORD>" }
+  ],
+  "item": [
+    {
+      "name": "01 - Health check",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Health check returns 200 ok', function () {",
+              "  pm.response.to.have.status(200);",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.status).to.eql('ok');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Accept", "value": "application/json" }],
+        "url": "{{base_url}}/api/v1/health"
+      }
+    },
+    {
+      "name": "02 - Employee login",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Login succeeds and stores access_token', function () {",
+              "  pm.response.to.have.status(200);",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.token).to.be.a('string').and.not.empty;",
+              "  pm.collectionVariables.set('access_token', json.token);",
+              "  if (json.profile && json.profile.pending_call_id) {",
+              "    pm.collectionVariables.set('pending_call_id', json.profile.pending_call_id);",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"employee_identifier\": \"{{employee_identifier}}\",\n  \"password\": \"{{employee_password}}\",\n  \"device_name\": \"Postman B7 Demo\"\n}"
+        },
+        "url": "{{base_url}}/api/v1/auth/login"
+      }
+    },
+    {
+      "name": "03 - Employee profile",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Profile returns 200 and matches pending_call_id', function () {",
+              "  pm.response.to.have.status(200);",
+              "  const json = pm.response.json();",
+              "  pm.expect(json).to.have.property('pending_call_id');",
+              "  if (json.pending_call_id !== null) {",
+              "    pm.collectionVariables.set('pending_call_id', json.pending_call_id);",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "url": "{{base_url}}/api/v1/me"
+      }
+    },
+    {
+      "name": "04 - Today's work",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Today workspace returns 200 with pending_outcome', function () {",
+              "  pm.response.to.have.status(200);",
+              "  const json = pm.response.json();",
+              "  pm.expect(json).to.have.property('pending_outcome');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "url": "{{base_url}}/api/v1/me/today"
+      }
+    },
+    {
+      "name": "05 - Pending call history",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Pending calls filter returns pending call record', function () {",
+              "  pm.response.to.have.status(200);",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.data).to.be.an('array');",
+              "  const expected = pm.collectionVariables.get('pending_call_id') || pm.environment.get('pending_call_id');",
+              "  const ids = json.data.map(c => c.id);",
+              "  pm.expect(ids).to.include(String(expected));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "url": "{{base_url}}/api/v1/calls?disposition=pending"
+      }
+    },
+    {
+      "name": "06 - Mobile call reservation (blocked 409 DISPOSITION_REQUIRED)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Mobile call blocked with 409 DISPOSITION_REQUIRED', function () {",
+              "  pm.response.to.have.status(409);",
+              "  const json = pm.response.json();",
+              "  const expected = pm.collectionVariables.get('pending_call_id') || pm.environment.get('pending_call_id');",
+              "  pm.expect(json.error.code).to.eql('DISPOSITION_REQUIRED');",
+              "  pm.expect(json.error.details.pending_call_id).to.eql(String(expected));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lead_id\": \"{{lead_id}}\",\n  \"client_request_id\": \"{{$guid}}\"\n}"
+        },
+        "url": "{{base_url}}/api/v1/calls"
+      }
+    },
+    {
+      "name": "07 - Internal web call reservation (blocked 409 DISPOSITION_REQUIRED)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Internal web entry blocked with exact same 409 DISPOSITION_REQUIRED', function () {",
+              "  pm.response.to.have.status(409);",
+              "  const json = pm.response.json();",
+              "  const expected = pm.collectionVariables.get('pending_call_id') || pm.environment.get('pending_call_id');",
+              "  pm.expect(json.error.code).to.eql('DISPOSITION_REQUIRED');",
+              "  pm.expect(json.error.details.pending_call_id).to.eql(String(expected));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lead_id\": \"{{lead_id}}\",\n  \"client_request_id\": \"{{$guid}}\"\n}"
+        },
+        "url": "{{base_url}}/internal/web/calls"
+      }
+    },
+    {
+      "name": "08 - Mobile disposition submission",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Disposition saved and pending_call block cleared', function () {",
+              "  pm.response.to.have.status(200);",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.disposition).to.eql('interested');",
+              "  pm.expect(json.disposition_required).to.eql(false);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"disposition\": \"interested\",\n  \"notes\": \"B7 Postman demonstration outcome submitted.\"\n}"
+        },
+        "url": "{{base_url}}/api/v1/calls/{{pending_call_id}}/disposition"
+      }
+    },
+    {
+      "name": "09 - Web reservation after disposition (201 Created)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('client_request_id', pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Web call reservation succeeds with 201 after disposition', function () {",
+              "  pm.response.to.have.status(201);",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.status).to.eql('reserved');",
+              "  pm.collectionVariables.set('last_call_id', json.id);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lead_id\": \"{{lead_id}}\",\n  \"client_request_id\": \"{{client_request_id}}\"\n}"
+        },
+        "url": "{{base_url}}/internal/web/calls"
+      }
+    },
+    {
+      "name": "10 - Idempotent retry across clients (Mobile retries Web UUID -> 200)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Idempotent retry returns 200 with exact matching call ID', function () {",
+              "  pm.response.to.have.status(200);",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.id).to.eql(pm.collectionVariables.get('last_call_id'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"lead_id\": \"{{lead_id}}\",\n  \"client_request_id\": \"{{client_request_id}}\"\n}"
+        },
+        "url": "{{base_url}}/api/v1/calls"
+      }
+    }
+  ]
+}

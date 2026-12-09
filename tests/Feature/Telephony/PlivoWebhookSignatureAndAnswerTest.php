@@ -156,7 +156,16 @@ it('serves valid Plivo XML with server-resolved customer number on GET and POST 
         ->and($fresh->answered_at)->toBeNull()
         ->and($fresh->disposition_required)->toBeFalse();
 
-    // 2. Duplicate answer callback returns Hangup XML and creates zero extra WebhookEvent rows or Dial instructions
+    // 2. Legitimate retry after lost HTTP XML response before B-leg started re-serves deterministic Dial XML cleanly
+    $retryHeaders = signPlivoRequest('POST', $postUrl, $params, $token);
+    $retryRes = $this->post("/webhooks/plivo/outbound/answer?call_id={$call->id}", $params, $retryHeaders);
+    $retryRes->assertStatus(200);
+    expect($retryRes->getContent())->toContain('<Dial')
+        ->and($retryRes->getContent())->toContain('<Number>+919876543210</Number>')
+        ->and(WebhookEvent::count())->toBe(1);
+
+    // Once customer leg progression exists (e.g., B-leg answered/ended), duplicate answer returns Hangup XML
+    $call->forceFill(['customer_leg_uuid' => 'cust-leg-xml-1', 'status' => CallStatus::Answered])->save();
     $dupHeaders = signPlivoRequest('POST', $postUrl, $params, $token);
     $dupRes = $this->post("/webhooks/plivo/outbound/answer?call_id={$call->id}", $params, $dupHeaders);
     $dupRes->assertStatus(200);

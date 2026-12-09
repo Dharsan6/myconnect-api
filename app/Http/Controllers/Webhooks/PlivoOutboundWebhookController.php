@@ -25,9 +25,11 @@ use Illuminate\Support\Facades\DB;
 /**
  * Handles Plivo V3-signed voice webhooks.
  *
- * - `answer` and `dialAction` return Plivo XML synchronously (`application/xml`).
- * - Asynchronous status callbacks (`ring`, `hangup`, `dialCallback`) and `dialAction`
- *   persist sanitized WebhookEvent records before returning HTTP 200 and queuing processing.
+ * - `answer` returns `<Dial>` XML synchronously and idempotently retries `<Dial>` only when
+ *   the call is still awaiting initial customer bridging (preventing premature `<Hangup/>`
+ *   on lost HTTP responses without ever issuing duplicate dials once B-leg activity exists).
+ * - Asynchronous callbacks persist sanitized `WebhookEvent` rows with `last_dispatched_at`
+ *   and re-dispatch unprocessed orphaned events if a previous queue dispatch failed.
  */
 class PlivoOutboundWebhookController extends Controller
 {
@@ -39,7 +41,6 @@ class PlivoOutboundWebhookController extends Controller
 
     public function answer(Request $request): Response
     {
-        // Reject explicit arbitrary destination injection attempts even on signed requests
         if ($request->has('destination') || $request->has('customer_phone') || $request->has('dial_to')) {
             return response($this->xmlBuilder->hangup(), 403, [
                 'Content-Type' => 'application/xml; charset=utf-8',
@@ -75,7 +76,6 @@ class PlivoOutboundWebhookController extends Controller
                     return ['status' => 'not_found', 'call' => null, 'updated' => false];
                 }
 
-                // Lock employee first, then call (matches StartOutboundCall lock order)
                 User::query()->whereKey($call->employee_id)->lockForUpdate()->first();
 
                 /** @var Call $lockedCall */
@@ -94,13 +94,41 @@ class PlivoOutboundWebhookController extends Controller
                     return ['status' => 'invalid', 'call' => null, 'updated' => false];
                 }
 
-                // Deduplicate synchronous answer callbacks & prevent duplicate <Dial> on terminal/answered calls
-                $existingAnswer = WebhookEvent::query()->where('unique_key', $uniqueKey)->exists();
-                if (
-                    $existingAnswer
-                    || ($aLegUuid === '' && $lockedCall->employee_leg_uuid !== null)
-                    || ! in_array($lockedCall->status, [CallStatus::Reserved, CallStatus::Connecting], true)
-                ) {
+                if (! in_array($lockedCall->status, [CallStatus::Reserved, CallStatus::Connecting], true)) {
+                    return ['status' => 'duplicate_or_closed', 'call' => $lockedCall, 'updated' => false];
+                }
+
+                // If B-leg has already started, answered, reconciled, or ended, never issue another Dial
+                $hasDialProgression = $lockedCall->customer_leg_uuid !== null
+                    || $lockedCall->answered_at !== null
+                    || $lockedCall->b_leg_reconciled_at !== null
+                    || $lockedCall->ended_at !== null
+                    || WebhookEvent::query()
+                        ->where('payload->call_id', (string) $lockedCall->id)
+                        ->whereIn('payload->handler', ['dial-callback', 'dial-action', 'hangup'])
+                        ->exists();
+
+                if ($hasDialProgression) {
+                    return ['status' => 'duplicate_or_closed', 'call' => $lockedCall, 'updated' => false];
+                }
+
+                if ($aLegUuid === '' && $lockedCall->employee_leg_uuid !== null) {
+                    return ['status' => 'duplicate_or_closed', 'call' => $lockedCall, 'updated' => false];
+                }
+
+                $existingAnswer = WebhookEvent::query()->where('unique_key', $uniqueKey)->first();
+                if ($existingAnswer !== null) {
+                    // Legitimate retry after lost HTTP XML response before any B-leg event began:
+                    // return the exact deterministic Dial XML without creating duplicate records.
+                    if ($lockedCall->dial_started_at !== null) {
+                        return [
+                            'status' => 'dial',
+                            'call' => $lockedCall,
+                            'customer_phone' => $customerPhone,
+                            'updated' => false,
+                        ];
+                    }
+
                     return ['status' => 'duplicate_or_closed', 'call' => $lockedCall, 'updated' => false];
                 }
 
@@ -110,12 +138,24 @@ class PlivoOutboundWebhookController extends Controller
                         'unique_key' => $uniqueKey,
                         'payload' => $sanitized,
                         'processed_at' => CarbonImmutable::now('UTC'),
+                        'last_dispatched_at' => CarbonImmutable::now('UTC'),
                     ]);
                 } catch (UniqueConstraintViolationException|QueryException) {
+                    if ($lockedCall->dial_started_at !== null) {
+                        return [
+                            'status' => 'dial',
+                            'call' => $lockedCall,
+                            'customer_phone' => $customerPhone,
+                            'updated' => false,
+                        ];
+                    }
+
                     return ['status' => 'duplicate_or_closed', 'call' => $lockedCall, 'updated' => false];
                 }
 
+                $nowUtc = CarbonImmutable::now('UTC');
                 $changed = false;
+
                 if ($requestUuid !== '' && $lockedCall->provider_request_uuid === null) {
                     $lockedCall->provider_request_uuid = $requestUuid;
                     $changed = true;
@@ -124,12 +164,15 @@ class PlivoOutboundWebhookController extends Controller
                     $lockedCall->employee_leg_uuid = $aLegUuid;
                     $changed = true;
                 }
+                if ($lockedCall->dial_started_at === null) {
+                    $lockedCall->dial_started_at = $nowUtc;
+                    $changed = true;
+                }
                 if (in_array($lockedCall->initiation_state, [CallInitiationState::Pending, CallInitiationState::Claiming, CallInitiationState::Ambiguous], true)) {
                     $lockedCall->initiation_state = CallInitiationState::Initiated;
                     $lockedCall->initiation_error_code = null;
                     $changed = true;
                 }
-                // Employee answered A-leg: call stays connecting; customer has NOT answered yet
                 if ($lockedCall->status === CallStatus::Reserved) {
                     $lockedCall->status = CallStatus::Connecting;
                     $changed = true;
@@ -215,10 +258,22 @@ class PlivoOutboundWebhookController extends Controller
     {
         $sanitized = $this->sanitizer->sanitize($request, $handler);
         $uniqueKey = $this->sanitizer->uniqueKey($handler, $sanitized);
+        $nowUtc = CarbonImmutable::now('UTC');
 
-        $eventToDispatch = DB::transaction(function () use ($sanitized, $uniqueKey): ?int {
-            $existing = WebhookEvent::query()->where('unique_key', $uniqueKey)->first();
+        $eventToDispatch = DB::transaction(function () use ($sanitized, $uniqueKey, $nowUtc): ?int {
+            $existing = WebhookEvent::query()->where('unique_key', $uniqueKey)->lockForUpdate()->first();
             if ($existing !== null) {
+                if ($existing->processed_at !== null) {
+                    return null;
+                }
+
+                // Only re-dispatch an unprocessed event if dispatch previously failed or stalled > 10s
+                if ($existing->last_dispatched_at === null || $existing->last_dispatched_at->lte($nowUtc->subSeconds(10))) {
+                    $existing->forceFill(['last_dispatched_at' => $nowUtc])->save();
+
+                    return $existing->id;
+                }
+
                 return null;
             }
 
@@ -228,6 +283,7 @@ class PlivoOutboundWebhookController extends Controller
                     'unique_key' => $uniqueKey,
                     'payload' => $sanitized,
                     'processed_at' => null,
+                    'last_dispatched_at' => $nowUtc,
                 ]);
 
                 return $created->id;
@@ -237,7 +293,18 @@ class PlivoOutboundWebhookController extends Controller
         });
 
         if ($eventToDispatch !== null) {
-            ProcessPlivoWebhookEvent::dispatch($eventToDispatch);
+            try {
+                ProcessPlivoWebhookEvent::dispatch($eventToDispatch);
+            } catch (\Throwable $e) {
+                // Ensure failed queue dispatch clears last_dispatched_at so retries/recovery pick it up
+                WebhookEvent::query()
+                    ->whereKey($eventToDispatch)
+                    ->whereNull('processed_at')
+                    ->update([
+                        'last_dispatched_at' => null,
+                        'last_error' => substr($e->getMessage(), 0, 250),
+                    ]);
+            }
         }
     }
 }

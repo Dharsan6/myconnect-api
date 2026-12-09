@@ -2,48 +2,48 @@
 
 namespace App\Console\Commands;
 
-use App\Enums\CallInitiationState;
-use App\Enums\CallStatus;
+use App\Exceptions\PlivoAmbiguousFailureException;
 use App\Models\Call;
 use App\Models\Scopes\BranchScope;
 use App\Services\Telephony\RecoverAmbiguousCall;
-use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 
 class RecoverAmbiguousCallsCommand extends Command
 {
-    protected $signature = 'calls:recover-ambiguous {--minutes=5 : Minimum age in minutes before failing stuck calls}';
+    protected $signature = 'calls:recover-ambiguous
+                            {call_id : Call ID requiring controlled reconciliation}
+                            {--confirmed-in-plivo-console : Explicitly assert that an operator verified in Plivo Console that no call is queued or active}';
 
-    protected $description = 'Safely fail reserved calls stuck in claiming or ambiguous Plivo initiation without redialing';
+    protected $description = 'Controlled single-call reconciliation requiring verified Plivo termination or explicit operator confirmation';
 
     public function handle(RecoverAmbiguousCall $recovery): int
     {
-        $cutoff = CarbonImmutable::now('UTC')->subMinutes(max(1, (int) $this->option('minutes')));
+        $callId = (int) $this->argument('call_id');
+        $operatorConfirmed = (bool) $this->option('confirmed-in-plivo-console');
 
-        $recovered = 0;
-        BranchScope::withoutBranchScope(function () use ($cutoff, $recovery, &$recovered): void {
-            $calls = Call::query()
-                ->where('status', CallStatus::Reserved)
-                ->whereIn('initiation_state', [
-                    CallInitiationState::Ambiguous->value,
-                    CallInitiationState::Claiming->value,
-                ])
-                ->whereNull('employee_leg_uuid')
-                ->where(function ($query) use ($cutoff): void {
-                    $query->where('initiation_claimed_at', '<=', $cutoff)
-                        ->orWhere('updated_at', '<=', $cutoff);
-                })
-                ->get();
+        $call = BranchScope::withoutBranchScope(
+            fn (): ?Call => Call::query()->whereKey($callId)->first()
+        );
 
-            foreach ($calls as $call) {
-                $result = $recovery->recoverAsFailed($call, 'stale_initiation_timeout_recovery');
-                if ($result !== null && $result->status === CallStatus::Failed) {
-                    $recovered++;
-                }
-            }
-        });
+        if ($call === null) {
+            $this->error("Call {$callId} not found.");
 
-        $this->info("Recovered {$recovered} stuck outbound call(s).");
+            return self::FAILURE;
+        }
+
+        try {
+            $result = $recovery->recover(
+                call: $call,
+                operatorConfirmedNoActiveCall: $operatorConfirmed,
+                reason: $operatorConfirmed ? 'operator_console_confirmed_recovery' : 'provider_cdr_verified_recovery',
+            );
+        } catch (PlivoAmbiguousFailureException $e) {
+            $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
+
+        $this->info("Call {$result?->id} reconciled with status={$result?->status->value}.");
 
         return self::SUCCESS;
     }

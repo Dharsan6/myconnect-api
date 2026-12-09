@@ -19,6 +19,8 @@ class WebhookEvent extends Model
         'unique_key',
         'payload',
         'processed_at',
+        'last_dispatched_at',
+        'last_error',
     ];
 
     /**
@@ -29,6 +31,7 @@ class WebhookEvent extends Model
         return [
             'payload' => 'array',
             'processed_at' => 'datetime',
+            'last_dispatched_at' => 'datetime',
         ];
     }
 }

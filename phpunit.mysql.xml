@@ -40,5 +40,6 @@
         <env name="TELESCOPE_ENABLED" value="false" force="true"/>
         <env name="NIGHTWATCH_ENABLED" value="false" force="true"/>
         <env name="PLIVO_LIVE_ENABLED" value="false" force="true"/>
+        <env name="MYCONNECT_WEB_DEMO_ENABLED" value="false" force="true"/>
     </php>
 </phpunit>

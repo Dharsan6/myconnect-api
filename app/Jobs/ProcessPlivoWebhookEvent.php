@@ -2,9 +2,11 @@
 
 namespace App\Jobs;
 
+use App\Models\WebhookEvent;
 use App\Services\Telephony\ProcessPlivoCallWebhook;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Throwable;
 
 /**
  * Processes persisted authenticated Plivo status callbacks asynchronously.
@@ -23,5 +25,16 @@ class ProcessPlivoWebhookEvent implements ShouldQueue
     public function handle(ProcessPlivoCallWebhook $processor): void
     {
         $processor->processEvent($this->webhookEventId);
+    }
+
+    public function failed(Throwable $exception): void
+    {
+        WebhookEvent::query()
+            ->whereKey($this->webhookEventId)
+            ->whereNull('processed_at')
+            ->update([
+                'last_dispatched_at' => null,
+                'last_error' => substr($exception->getMessage(), 0, 250),
+            ]);
     }
 }

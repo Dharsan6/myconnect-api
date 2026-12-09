@@ -14,6 +14,17 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Internal Web Demo Entry Point (B7)
+    |--------------------------------------------------------------------------
+    |
+    | Strictly disabled in production regardless of env configuration. Enable
+    | temporarily in local/testing to demonstrate cross-client 409 blocking.
+    |
+    */
+    'web_demo_enabled' => filter_var(env('MYCONNECT_WEB_DEMO_ENABLED', false), FILTER_VALIDATE_BOOL),
+
+    /*
+    |--------------------------------------------------------------------------
     | Trusted Reverse Proxies
     |--------------------------------------------------------------------------
     |

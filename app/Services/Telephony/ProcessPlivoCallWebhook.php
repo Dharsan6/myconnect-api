@@ -43,7 +43,10 @@ class ProcessPlivoCallWebhook
 
                 $call = $this->locateCall($payload);
                 if ($call === null) {
-                    $lockedEvent->forceFill(['processed_at' => CarbonImmutable::now('UTC')])->save();
+                    $lockedEvent->forceFill([
+                    'processed_at' => CarbonImmutable::now('UTC'),
+                    'last_error' => null,
+                ])->save();
 
                     return ['call' => null, 'updated' => false, 'disposition_triggered' => false];
                 }
@@ -56,7 +59,10 @@ class ProcessPlivoCallWebhook
 
                 // Reject inconsistent RequestUUID / A-leg UUID against already bound call
                 if ($this->hasConflictingIdentifiers($lockedCall, $payload)) {
-                    $lockedEvent->forceFill(['processed_at' => CarbonImmutable::now('UTC')])->save();
+                    $lockedEvent->forceFill([
+                    'processed_at' => CarbonImmutable::now('UTC'),
+                    'last_error' => null,
+                ])->save();
 
                     return ['call' => $lockedCall, 'updated' => false, 'disposition_triggered' => false];
                 }
@@ -68,7 +74,10 @@ class ProcessPlivoCallWebhook
                     $lockedCall->save();
                 }
 
-                $lockedEvent->forceFill(['processed_at' => CarbonImmutable::now('UTC')])->save();
+                $lockedEvent->forceFill([
+                    'processed_at' => CarbonImmutable::now('UTC'),
+                    'last_error' => null,
+                ])->save();
 
                 $dispositionTriggered = ! $wasDispositionRequired
                     && $lockedCall->disposition_required
@@ -259,6 +268,12 @@ class ProcessPlivoCallWebhook
         $call->ended_at ??= $endedAt;
         $call->disposition_required = false;
 
+        // If <Dial> was never issued on this call (e.g. A-leg busy/unanswered), B-leg needs no reconciliation.
+        // Otherwise leave b_leg_reconciled_at null until dial-callback(hangup) or dial-action confirms B-leg outcome.
+        if ($call->dial_started_at === null && $call->b_leg_reconciled_at === null) {
+            $call->b_leg_reconciled_at = $endedAt;
+        }
+
         return true;
     }
 
@@ -277,14 +292,20 @@ class ProcessPlivoCallWebhook
             return $this->applyEmployeeRing($call);
         }
 
-        // Customer leg answered!
+        // Customer leg answers!
         if (
             $dialAction === 'answer'
             || $dialAction === 'connected'
             || $dialAction === 'dialanswer'
             || ($bLegStatus === 'in-progress' && $bLegUuid !== null)
         ) {
-            return $this->recordCustomerAnswered($call, $this->parseTimestamp($payload['AnswerTime'] ?? null) ?? $nowUtc);
+            $changed = $this->recordCustomerAnswered($call, $this->parseTimestamp($payload['AnswerTime'] ?? null) ?? $nowUtc);
+            if ($call->b_leg_reconciled_at === null) {
+                $call->b_leg_reconciled_at = $nowUtc;
+                $changed = true;
+            }
+
+            return $changed;
         }
 
         // Customer leg hangup event
@@ -309,6 +330,10 @@ class ProcessPlivoCallWebhook
                     $call->ended_at = $endedAt;
                     $changed = true;
                 }
+                if ($call->b_leg_reconciled_at === null) {
+                    $call->b_leg_reconciled_at = $endedAt;
+                    $changed = true;
+                }
                 if ($bLegDuration !== null && ($call->duration_seconds === null || $call->duration_seconds !== $bLegDuration)) {
                     $call->duration_seconds = $bLegDuration;
                     $changed = true;
@@ -321,6 +346,12 @@ class ProcessPlivoCallWebhook
             }
 
             if ($this->isTerminal($call->status)) {
+                if ($call->b_leg_reconciled_at === null) {
+                    $call->b_leg_reconciled_at = $endedAt;
+
+                    return true;
+                }
+
                 return false;
             }
 
@@ -330,6 +361,7 @@ class ProcessPlivoCallWebhook
                 default => CallStatus::Unanswered,
             };
             $call->ended_at ??= $endedAt;
+            $call->b_leg_reconciled_at ??= $endedAt;
             $call->disposition_required = false;
 
             return true;
@@ -365,6 +397,10 @@ class ProcessPlivoCallWebhook
                 $call->ended_at = $endedAt;
                 $changed = true;
             }
+            if ($call->b_leg_reconciled_at === null) {
+                $call->b_leg_reconciled_at = $endedAt;
+                $changed = true;
+            }
             if ($bLegDuration !== null && $call->duration_seconds === null) {
                 $call->duration_seconds = $bLegDuration;
                 $changed = true;
@@ -377,6 +413,12 @@ class ProcessPlivoCallWebhook
         }
 
         if ($this->isTerminal($call->status)) {
+            if ($call->b_leg_reconciled_at === null) {
+                $call->b_leg_reconciled_at = $endedAt;
+
+                return true;
+            }
+
             return false;
         }
 
@@ -387,6 +429,7 @@ class ProcessPlivoCallWebhook
                 default => CallStatus::Unanswered,
             };
             $call->ended_at ??= $endedAt;
+            $call->b_leg_reconciled_at ??= $endedAt;
             $call->disposition_required = false;
 
             return true;

@@ -322,7 +322,11 @@ it('recovers failed webhook event processing and ambiguous calls safely on MySQL
         'initiation_state' => CallInitiationState::Ambiguous,
     ]);
 
-    $recovered = app(RecoverAmbiguousCall::class)->recoverAsFailed($ambiguous, 'timeout_recovery');
+    $recovered = app(RecoverAmbiguousCall::class)->recover(
+        $ambiguous,
+        operatorConfirmedNoActiveCall: true,
+        reason: 'timeout_recovery',
+    );
     expect($recovered->status)->toBe(CallStatus::Failed)
         ->and($recovered->initiation_state)->toBe(CallInitiationState::Failed);
 });
