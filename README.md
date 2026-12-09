@@ -473,6 +473,20 @@ All Calls endpoints require `Authorization: Bearer <token>` (`auth:sanctum`) and
 
 ---
 
+## Plivo Outbound Calling & Secure Webhooks (B6)
+
+B6 adds live Plivo Voice REST API initiation (`LivePlivoClient`, disabled by default via `PLIVO_LIVE_ENABLED=false`) and V3-signed webhook handlers without holding database row locks during external HTTP I/O.
+
+- **Webhook Routes (Plivo V3 HMAC-SHA256 authenticated)**:
+  - `GET|POST /webhooks/plivo/outbound/answer` (synchronous Plivo `<Dial><Number>` XML)
+  - `POST /webhooks/plivo/outbound/ring` (queued)
+  - `POST /webhooks/plivo/outbound/hangup` (queued)
+  - `POST /webhooks/plivo/outbound/dial-callback` (queued)
+  - `POST /webhooks/plivo/outbound/dial-action` (sync `<Response/>` XML + queued reconciliation)
+- **Setup & Live Testing Guide**: See [docs/plivo-b6-setup.md](docs/plivo-b6-setup.md) for the complete 13-step manual Plivo configuration, public HTTPS tunneling, controlled recovery (`php artisan calls:recover-ambiguous`), PII redaction, and retention guide.
+
+---
+
 ## Health Endpoint
 
 Verify the application is reachable through Nginx:

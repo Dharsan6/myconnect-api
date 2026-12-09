@@ -5,6 +5,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -13,8 +14,20 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         channels: __DIR__.'/../routes/channels.php',
         health: '/up',
+        then: function (): void {
+            Route::middleware([])->group(base_path('routes/webhooks.php'));
+        },
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $trustedProxiesEnv = env('APP_TRUSTED_PROXIES');
+        $trustedProxies = is_string($trustedProxiesEnv) && trim($trustedProxiesEnv) !== ''
+            ? array_values(array_filter(array_map('trim', explode(',', $trustedProxiesEnv))))
+            : null;
+
+        if ($trustedProxies !== null) {
+            $middleware->trustProxies(at: $trustedProxies);
+        }
+
         $middleware->redirectGuestsTo(fn (Request $request) => $request->is('api/*') ? null : '/');
     })
     ->withExceptions(function (Exceptions $exceptions): void {

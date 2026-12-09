@@ -254,7 +254,9 @@ it('prevents duplicate provider initiation in StartPlivoCall job using a fake Pl
     (new StartPlivoCall($call->id))->handle($fakePlivo);
 
     expect($invocations)->toBe(1)
-        ->and($call->fresh()->employee_leg_uuid)->toBe('fake-plivo-uuid-'.$call->id);
+        ->and($call->fresh()->provider_request_uuid)->toBe('fake-plivo-uuid-'.$call->id)
+        ->and($call->fresh()->employee_leg_uuid)->toBeNull()
+        ->and($call->fresh()->status)->toBe(CallStatus::Connecting);
 });
 
 it('does not dispatch StartPlivoCall when the reservation transaction rolls back', function () {

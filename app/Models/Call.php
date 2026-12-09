@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\CallDirection;
+use App\Enums\CallInitiationState;
 use App\Enums\CallStatus;
 use App\Enums\Disposition;
 use App\Models\Concerns\BelongsToBranch;
@@ -31,8 +32,13 @@ class Call extends Model
         'direction',
         'status',
         'client_request_id',
+        'provider_request_uuid',
         'employee_leg_uuid',
         'customer_leg_uuid',
+        'initiation_state',
+        'initiation_claimed_at',
+        'initiation_attempts',
+        'initiation_error_code',
         'counterparty_phone',
         'started_at',
         'answered_at',
@@ -44,14 +50,24 @@ class Call extends Model
         'disposition_saved_at',
     ];
 
+    protected $attributes = [
+        'initiation_state' => CallInitiationState::Pending->value,
+        'initiation_attempts' => 0,
+    ];
+
     /**
-     * Protect provider leg UUIDs from accidental serialization.
+     * Protect provider identifiers and internal initiation state from accidental serialization.
      *
      * @var list<string>
      */
     protected $hidden = [
+        'provider_request_uuid',
         'employee_leg_uuid',
         'customer_leg_uuid',
+        'initiation_state',
+        'initiation_claimed_at',
+        'initiation_attempts',
+        'initiation_error_code',
     ];
 
     /**
@@ -62,9 +78,12 @@ class Call extends Model
         return [
             'direction' => CallDirection::class,
             'status' => CallStatus::class,
+            'initiation_state' => CallInitiationState::class,
             'disposition' => Disposition::class,
             'disposition_required' => 'boolean',
+            'initiation_attempts' => 'integer',
             'duration_seconds' => 'integer',
+            'initiation_claimed_at' => 'datetime',
             'started_at' => 'datetime',
             'answered_at' => 'datetime',
             'ended_at' => 'datetime',

@@ -35,4 +35,18 @@ return [
         ],
     ],
 
+    'plivo' => [
+        'live_enabled' => filter_var(env('PLIVO_LIVE_ENABLED', false), FILTER_VALIDATE_BOOL),
+        'auth_id' => env('PLIVO_AUTH_ID'),
+        'auth_token' => env('PLIVO_AUTH_TOKEN'),
+        'inbound_number' => env('PLIVO_INBOUND_NUMBER'),
+        'outbound_number' => env('PLIVO_OUTBOUND_NUMBER'),
+        'webhook_base_url' => env('PLIVO_WEBHOOK_BASE_URL'),
+        'connect_timeout' => (int) env('PLIVO_CONNECT_TIMEOUT', 5),
+        'request_timeout' => (int) env('PLIVO_REQUEST_TIMEOUT', 10),
+        'ring_timeout' => (int) env('PLIVO_RING_TIMEOUT', 30),
+        'dial_timeout' => (int) env('PLIVO_DIAL_TIMEOUT', 30),
+        'dial_time_limit' => (int) env('PLIVO_DIAL_TIME_LIMIT', 3600),
+    ],
+
 ];

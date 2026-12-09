@@ -15,6 +15,7 @@ use App\Policies\FollowUpPolicy;
 use App\Policies\InteractionPolicy;
 use App\Policies\LeadPolicy;
 use App\Policies\RecordingPolicy;
+use App\Services\Telephony\LivePlivoClient;
 use App\Services\Telephony\NullPlivoClient;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -30,7 +31,13 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        $this->app->bind(PlivoClient::class, NullPlivoClient::class);
+        $this->app->bind(PlivoClient::class, function ($app): PlivoClient {
+            if ((bool) config('services.plivo.live_enabled', false)) {
+                return $app->make(LivePlivoClient::class);
+            }
+
+            return $app->make(NullPlivoClient::class);
+        });
     }
 
     /**

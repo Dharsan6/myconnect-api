@@ -14,6 +14,19 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Trusted Reverse Proxies
+    |--------------------------------------------------------------------------
+    |
+    | Comma-separated proxy IPs or CIDRs trusted for forwarded protocol/host
+    | headers. Leave null when behind an unknown edge to prevent spoofing.
+    |
+    */
+    'trusted_proxies' => ($proxies = env('APP_TRUSTED_PROXIES')) !== null && trim((string) $proxies) !== ''
+        ? array_values(array_filter(array_map('trim', explode(',', (string) $proxies))))
+        : null,
+
+    /*
+    |--------------------------------------------------------------------------
     | Demo Seeder Phone Placeholders
     |--------------------------------------------------------------------------
     |
