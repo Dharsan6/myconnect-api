@@ -1,0 +1,547 @@
+openapi: 3.0.3
+info:
+  title: MY CONNECT API
+  version: 1.0.0
+  description: >
+    Employee mobile API. See CONVENTIONS.md for error codes, enums, pagination, push and realtime rules.
+    Source of truth for BOTH the Flutter app and the Laravel backend.
+servers:
+  - url: https://staging.example.com/api/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: Account
+  - name: CRM
+  - name: Calls
+  - name: Tasks
+  - name: Devices
+
+paths:
+  /auth/activate:
+    post:
+      tags: [Account]
+      summary: Activate an account with a one-time code and set a password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [employee_identifier, activation_code, password]
+              properties:
+                employee_identifier: { type: string, description: Email or employee code }
+                activation_code: { type: string }
+                password: { type: string, minLength: 8 }
+                device_name: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/AuthSession' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/login:
+    post:
+      tags: [Account]
+      summary: Sign in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [employee_identifier, password]
+              properties:
+                employee_identifier: { type: string }
+                password: { type: string }
+                device_name: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/AuthSession' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/logout:
+    post:
+      tags: [Account]
+      summary: Revoke the current token
+      responses:
+        '204': { description: Signed out }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /me:
+    get:
+      tags: [Account]
+      summary: Current employee profile
+      responses:
+        '200':
+          description: Profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /me/availability:
+    patch:
+      tags: [Account]
+      summary: Set Available or Unavailable (on_a_call is backend-only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [availability]
+              properties:
+                availability:
+                  type: string
+                  enum: [available, unavailable]
+      responses:
+        '200':
+          description: Updated profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /me/today:
+    get:
+      tags: [CRM]
+      summary: Dashboard aggregate
+      responses:
+        '200':
+          description: Today
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Today' }
+  /me/activity:
+    get:
+      tags: [Tasks]
+      summary: Personal activity counts and recent calls (same definitions as web reports)
+      parameters:
+        - name: range
+          in: query
+          schema: { type: string, enum: [today, week, month], default: week }
+      responses:
+        '200':
+          description: Activity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Activity' }
+  /me/devices:
+    post:
+      tags: [Devices]
+      summary: Register or refresh this device's FCM token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fcm_token, platform]
+              properties:
+                fcm_token: { type: string }
+                platform: { type: string, enum: [android, ios] }
+      responses:
+        '204': { description: Registered }
+    delete:
+      tags: [Devices]
+      summary: Remove this device's FCM token (call on logout)
+      parameters:
+        - name: fcm_token
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Removed }
+  /leads:
+    get:
+      tags: [CRM]
+      summary: Assigned leads (sorted by next_action_at asc, then id)
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: Search name or phone }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/LeadStatus' } }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200':
+          description: Page of leads
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Lead' } }
+                  next_cursor: { type: string, nullable: true }
+  /leads/{id}:
+    get:
+      tags: [CRM]
+      summary: Lead detail
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200':
+          description: Lead
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadDetail' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /customers/{id}:
+    get:
+      tags: [CRM]
+      summary: Customer profile (only if the employee has access)
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200':
+          description: Customer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /customers/{id}/interactions:
+    get:
+      tags: [CRM]
+      summary: Customer timeline (calls, notes, follow-ups), newest first
+      parameters:
+        - { $ref: '#/components/parameters/Id' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200':
+          description: Page of interactions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Interaction' } }
+                  next_cursor: { type: string, nullable: true }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /calls:
+    post:
+      tags: [Calls]
+      summary: Start an outbound call (lead call or manual dial)
+      description: >
+        Atomic on the server. Same client_request_id returns the existing call with 200.
+        Blocked with 409 DISPOSITION_REQUIRED while an outcome is pending.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CallCreate' }
+      responses:
+        '200':
+          description: Existing call returned for a repeated client_request_id
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Call' }
+        '201':
+          description: Call reserved and started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Call' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/CallConflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    get:
+      tags: [Calls]
+      summary: Call history; use disposition=pending to find calls awaiting an outcome
+      parameters:
+        - name: disposition
+          in: query
+          schema: { type: string, enum: [pending] }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200':
+          description: Page of calls (newest first)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Call' } }
+                  next_cursor: { type: string, nullable: true }
+  /calls/{id}:
+    get:
+      tags: [Calls]
+      summary: Call detail and current technical status
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200':
+          description: Call
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Call' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /calls/{id}/disposition:
+    put:
+      tags: [Calls]
+      summary: "Save the business outcome (one transaction: outcome, timeline entry, callback)"
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DispositionRequest' }
+      responses:
+        '200':
+          description: Saved; outbound calling is unlocked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Call' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+  /follow-ups:
+    get:
+      tags: [Tasks]
+      summary: Follow-ups and callback tasks (sorted by due_at asc)
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/FollowUpStatus' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200':
+          description: Page of follow-ups
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/FollowUp' } }
+                  next_cursor: { type: string, nullable: true }
+  /follow-ups/{id}:
+    patch:
+      tags: [Tasks]
+      summary: Complete or reschedule a follow-up
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FollowUpPatch' }
+      responses:
+        '200':
+          description: Updated follow-up
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FollowUp' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+    Cursor: { name: cursor, in: query, schema: { type: string } }
+
+  responses:
+    AuthSession:
+      description: Signed in
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [token, profile]
+            properties:
+              token: { type: string }
+              profile: { $ref: '#/components/schemas/Profile' }
+    Unauthenticated:
+      description: Missing or invalid token
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Forbidden:
+      description: No access to this record
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: Not found
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    ValidationFailed:
+      description: Validation failed
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    RateLimited:
+      description: Too many attempts
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    CallConflict:
+      description: DISPOSITION_REQUIRED (details.pending_call_id) or EMPLOYEE_BUSY
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [UNAUTHENTICATED, FORBIDDEN, NOT_FOUND, DISPOSITION_REQUIRED, EMPLOYEE_BUSY, VALIDATION_FAILED, RATE_LIMITED, SERVER_ERROR]
+            message: { type: string }
+            details: { type: object, additionalProperties: true }
+
+    CallStatus:
+      type: string
+      enum: [reserved, connecting, answered, busy, unanswered, failed, ended]
+    CallDirection:
+      type: string
+      enum: [outbound, inbound]
+    Disposition:
+      type: string
+      enum: [interested, not_interested, converted, wrong_number, callback_requested]
+    FollowUpStatus:
+      type: string
+      enum: [scheduled, overdue, completed, rescheduled]
+    Availability:
+      type: string
+      enum: [available, unavailable, on_a_call]
+    LeadStatus:
+      type: string
+      enum: [new, contacted, interested, callback_pending, converted, not_interested, wrong_number]
+
+    Profile:
+      type: object
+      required: [id, name, role, branch, extension, availability]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        role: { type: string, enum: [super_admin, branch_admin, team_leader, employee] }
+        branch: { type: object, required: [id, name], properties: { id: { type: string }, name: { type: string } } }
+        team: { type: object, nullable: true, properties: { id: { type: string }, name: { type: string } } }
+        extension: { type: string }
+        registered_phone: { type: string, description: E.164; the number Plivo rings first }
+        availability: { $ref: '#/components/schemas/Availability' }
+        pending_call_id: { type: string, nullable: true, description: Set when an outcome is waiting }
+
+    Lead:
+      type: object
+      required: [id, customer_name, phone_masked, status]
+      properties:
+        id: { type: string }
+        customer_id: { type: string }
+        customer_name: { type: string }
+        phone_masked: { type: string, example: '+91 98••• ••210' }
+        status: { $ref: '#/components/schemas/LeadStatus' }
+        next_action: { type: string, nullable: true }
+        next_action_at: { type: string, format: date-time, nullable: true }
+        last_contacted_at: { type: string, format: date-time, nullable: true }
+    LeadDetail:
+      allOf:
+        - { $ref: '#/components/schemas/Lead' }
+        - type: object
+          properties:
+            source: { type: string, nullable: true }
+            notes: { type: string, nullable: true }
+            customer: { $ref: '#/components/schemas/Customer' }
+
+    Customer:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        phone: { type: string, description: E.164; full number only when permitted }
+        email: { type: string, nullable: true }
+        city: { type: string, nullable: true }
+        tags: { type: array, items: { type: string } }
+
+    Interaction:
+      type: object
+      required: [id, type, occurred_at]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [call, note, follow_up, status_change] }
+        occurred_at: { type: string, format: date-time }
+        summary: { type: string }
+        call_status: { $ref: '#/components/schemas/CallStatus' }
+        disposition: { $ref: '#/components/schemas/Disposition' }
+        employee_name: { type: string }
+
+    CallCreate:
+      type: object
+      required: [client_request_id]
+      properties:
+        client_request_id: { type: string, format: uuid }
+        lead_id: { type: string }
+        follow_up_id: { type: string, description: Call back a follow-up or missed-call task; the server resolves the number }
+        phone: { type: string, description: E.164 for manual dial }
+      description: Exactly one of lead_id, follow_up_id or phone.
+
+    Call:
+      type: object
+      required: [id, direction, status, disposition_required]
+      properties:
+        id: { type: string }
+        direction: { $ref: '#/components/schemas/CallDirection' }
+        status: { $ref: '#/components/schemas/CallStatus' }
+        lead_id: { type: string, nullable: true }
+        customer_id: { type: string, nullable: true }
+        customer_name: { type: string, nullable: true }
+        counterparty_phone_masked: { type: string, nullable: true }
+        started_at: { type: string, format: date-time, nullable: true }
+        answered_at: { type: string, format: date-time, nullable: true }
+        ended_at: { type: string, format: date-time, nullable: true }
+        duration_seconds: { type: integer, nullable: true }
+        disposition_required: { type: boolean }
+        disposition: { allOf: [ { $ref: '#/components/schemas/Disposition' } ], nullable: true }
+        notes: { type: string, nullable: true }
+
+    DispositionRequest:
+      type: object
+      required: [disposition]
+      properties:
+        disposition: { $ref: '#/components/schemas/Disposition' }
+        notes: { type: string, maxLength: 2000 }
+        callback_at: { type: string, format: date-time, description: Required when disposition is callback_requested }
+
+    FollowUp:
+      type: object
+      required: [id, status, due_at]
+      properties:
+        id: { type: string }
+        status: { $ref: '#/components/schemas/FollowUpStatus' }
+        due_at: { type: string, format: date-time }
+        lead_id: { type: string, nullable: true }
+        customer_id: { type: string, nullable: true }
+        customer_name: { type: string, nullable: true }
+        callback_phone_masked: { type: string, nullable: true, description: For unmatched callers }
+        reason: { type: string, enum: [callback_requested, missed_call, scheduled, manual] }
+        notes: { type: string, nullable: true }
+
+    FollowUpPatch:
+      type: object
+      properties:
+        action: { type: string, enum: [complete, reschedule] }
+        due_at: { type: string, format: date-time, description: Required for reschedule }
+        notes: { type: string }
+      required: [action]
+
+    Today:
+      type: object
+      required: [assigned_leads, callbacks_due_today, overdue_follow_ups]
+      properties:
+        pending_outcome: { allOf: [ { $ref: '#/components/schemas/Call' } ], nullable: true }
+        assigned_leads: { type: array, items: { $ref: '#/components/schemas/Lead' } }
+        callbacks_due_today: { type: array, items: { $ref: '#/components/schemas/FollowUp' } }
+        overdue_follow_ups: { type: array, items: { $ref: '#/components/schemas/FollowUp' } }
+
+    Activity:
+      type: object
+      required: [range, counts, recent_calls]
+      properties:
+        range: { type: string }
+        counts:
+          type: object
+          required: [outbound_calls, answered_calls, completed_follow_ups, conversions]
+          properties:
+            outbound_calls: { type: integer }
+            answered_calls: { type: integer }
+            completed_follow_ups: { type: integer }
+            conversions: { type: integer }
+        recent_calls: { type: array, items: { $ref: '#/components/schemas/Call' } }
