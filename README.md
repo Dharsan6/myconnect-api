@@ -41,6 +41,7 @@ Laravel backend for the **MY CONNECT** telecaller mobile and web workspace.
    - **Telephony (Plivo)**: `PLIVO_AUTH_ID`, `PLIVO_AUTH_TOKEN`, `PLIVO_INBOUND_NUMBER`, `PLIVO_OUTBOUND_NUMBER`
    - **Push (Firebase)**: `FIREBASE_CREDENTIALS` (path to service-account JSON, never committed)
    - **Recordings (Private S3)**: `AWS_*` (including private `AWS_BUCKET`) and `RECORDINGS_DISK=s3`
+   - **Demo Test Phones**: `DEMO_SUPER_ADMIN_PHONE`, `DEMO_BRANCH_ADMIN_1_PHONE`, `DEMO_TEAM_LEADER_1_PHONE`, `DEMO_EMPLOYEE_101_PHONE`, `DEMO_EMPLOYEE_102_PHONE`, `DEMO_BRANCH_ADMIN_2_PHONE`, `DEMO_TEAM_LEADER_2_PHONE`, `DEMO_EMPLOYEE_201_PHONE`, `DEMO_EMPLOYEE_202_PHONE` (synthetic E.164 placeholders in `.env.example`; override in `.env` with designated test numbers when testing live telephony)
 
 3. Build and start all services:
 
@@ -100,6 +101,44 @@ Start Reverb manually (also managed by the `reverb` service):
 ```bash
 docker compose exec app php artisan reverb:start
 ```
+
+---
+
+## Database Structure & Migrations
+
+The relational schema is multi-branch isolated (`branch_id` on tenant-owned tables) on MySQL 8 (`InnoDB`, `utf8mb4`):
+
+- **Organization & Auth**: `branches`, `teams`, `users` (roles, unique `extension`, E.164 `registered_phone`, `availability`), `activation_codes` (hashed one-time codes), `device_tokens` (unique `fcm_token`)
+- **CRM**: `customers` (branch-scoped, JSON `tags`), `leads` (assigned telecaller, `LeadStatus`, follow-up schedule)
+- **Calling & Tasks**: `calls` (unique `(employee_id, client_request_id)`, separate technical `status` and business `disposition`, `disposition_required`), `follow_ups` (unique `source_call_id` for missed-call dedup, `queue`, `reason`, `status`), `interactions`, `recordings` (private S3 `storage_key`), `webhook_events` (unique `unique_key` for idempotency)
+
+Migration and seeding commands:
+
+```bash
+# Run pending migrations
+docker compose exec app php artisan migrate
+
+# Roll back the last batch of migrations
+docker compose exec app php artisan migrate:rollback
+
+# Fresh migration and demo seed (local/disposable DB only; prints demo activation codes)
+docker compose exec app php artisan migrate:fresh --seed
+
+# Run DemoSeeder directly
+docker compose exec app php artisan db:seed --class=DemoSeeder
+```
+
+### Demo Account Structure (`DemoSeeder`)
+
+Running `DemoSeeder` in `local` environment creates synthetic CRM data and prints one-time activation codes (stored hashed in `activation_codes`) to the console:
+
+- **1 Super Admin** (`SA001`, org-wide)
+- **2 Branches** (`BLR` — Bengaluru South, `MUM` — Mumbai West), each with:
+  - **1 Team**
+  - **1 Branch Admin**
+  - **1 Team Leader**
+  - **2 Employees** with unique extensions (`101`, `102` in `BLR`; `201`, `202` in `MUM`) and `registered_phone` loaded from `DEMO_EMPLOYEE_*_PHONE`
+  - **20 synthetic Indian customers** and **20 synthetic leads** across all `LeadStatus` values
 
 ---
 

@@ -1,0 +1,24 @@
+<?php
+
+return [
+    /*
+    |--------------------------------------------------------------------------
+    | Demo Seeder Phone Placeholders
+    |--------------------------------------------------------------------------
+    |
+    | Registered phone numbers for seeded demo employees. Override in .env
+    | with designated Plivo-verified test numbers when testing live calls.
+    |
+    */
+    'demo_phones' => [
+        'super_admin' => env('DEMO_SUPER_ADMIN_PHONE', '+919000000001'),
+        'branch_admin_1' => env('DEMO_BRANCH_ADMIN_1_PHONE', '+919000000100'),
+        'team_leader_1' => env('DEMO_TEAM_LEADER_1_PHONE', '+919000000110'),
+        '101' => env('DEMO_EMPLOYEE_101_PHONE', '+919000000101'),
+        '102' => env('DEMO_EMPLOYEE_102_PHONE', '+919000000102'),
+        'branch_admin_2' => env('DEMO_BRANCH_ADMIN_2_PHONE', '+919000000200'),
+        'team_leader_2' => env('DEMO_TEAM_LEADER_2_PHONE', '+919000000210'),
+        '201' => env('DEMO_EMPLOYEE_201_PHONE', '+919000000201'),
+        '202' => env('DEMO_EMPLOYEE_202_PHONE', '+919000000202'),
+    ],
+];

@@ -1,0 +1,83 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\FollowUpQueue;
+use App\Enums\FollowUpReason;
+use App\Enums\FollowUpStatus;
+use Database\Factories\FollowUpFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class FollowUp extends Model
+{
+    /** @use HasFactory<FollowUpFactory> */
+    use HasFactory;
+
+    /**
+     * @var list<string>
+     */
+    protected $fillable = [
+        'branch_id',
+        'assigned_to',
+        'queue',
+        'lead_id',
+        'customer_id',
+        'callback_phone',
+        'due_at',
+        'status',
+        'reason',
+        'notes',
+        'source_call_id',
+    ];
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'queue' => FollowUpQueue::class,
+            'status' => FollowUpStatus::class,
+            'reason' => FollowUpReason::class,
+            'due_at' => 'datetime',
+        ];
+    }
+
+    public function branch(): BelongsTo
+    {
+        return $this->belongsTo(Branch::class);
+    }
+
+    public function assignedTo(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'assigned_to');
+    }
+
+    public function lead(): BelongsTo
+    {
+        return $this->belongsTo(Lead::class);
+    }
+
+    public function customer(): BelongsTo
+    {
+        return $this->belongsTo(Customer::class);
+    }
+
+    public function sourceCall(): BelongsTo
+    {
+        return $this->belongsTo(Call::class, 'source_call_id');
+    }
+
+    public function calls(): HasMany
+    {
+        return $this->hasMany(Call::class, 'follow_up_id');
+    }
+
+    public function interactions(): HasMany
+    {
+        return $this->hasMany(Interaction::class);
+    }
+}
