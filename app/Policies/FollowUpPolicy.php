@@ -27,4 +27,9 @@ class FollowUpPolicy
             ownerTeamId: $followUp->assignedTo?->team_id,
         );
     }
+
+    public function update(User $user, FollowUp $followUp): bool
+    {
+        return $this->view($user, $followUp);
+    }
 }

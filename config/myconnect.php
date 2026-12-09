@@ -3,6 +3,17 @@
 return [
     /*
     |--------------------------------------------------------------------------
+    | Default Business Timezone
+    |--------------------------------------------------------------------------
+    |
+    | Fallback timezone used when computing daily/weekly/monthly workspace
+    | boundaries if a user's branch does not specify one.
+    |
+    */
+    'business_timezone' => env('APP_BUSINESS_TIMEZONE', 'Asia/Kolkata'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Demo Seeder Phone Placeholders
     |--------------------------------------------------------------------------
     |

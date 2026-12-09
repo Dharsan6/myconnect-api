@@ -1,11 +1,14 @@
 <?php
 
+use App\Http\Controllers\Api\V1\ActivityController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\CustomerInteractionController;
 use App\Http\Controllers\Api\V1\DeviceTokenController;
+use App\Http\Controllers\Api\V1\FollowUpController;
 use App\Http\Controllers\Api\V1\LeadController;
 use App\Http\Controllers\Api\V1\ProfileController;
+use App\Http\Controllers\Api\V1\TodayController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
@@ -27,6 +30,8 @@ Route::prefix('v1')->group(function (): void {
     Route::middleware('auth:sanctum')->group(function (): void {
         Route::get('/me', [ProfileController::class, 'show']);
         Route::patch('/me/availability', [ProfileController::class, 'updateAvailability']);
+        Route::get('/me/today', [TodayController::class, 'show']);
+        Route::get('/me/activity', [ActivityController::class, 'show']);
 
         Route::post('/me/devices', [DeviceTokenController::class, 'store']);
         Route::delete('/me/devices', [DeviceTokenController::class, 'destroy']);
@@ -36,5 +41,8 @@ Route::prefix('v1')->group(function (): void {
 
         Route::get('/customers/{customer}', [CustomerController::class, 'show'])->whereNumber('customer');
         Route::get('/customers/{customer}/interactions', [CustomerInteractionController::class, 'index'])->whereNumber('customer');
+
+        Route::get('/follow-ups', [FollowUpController::class, 'index']);
+        Route::patch('/follow-ups/{followUp}', [FollowUpController::class, 'update'])->whereNumber('followUp');
     });
 });

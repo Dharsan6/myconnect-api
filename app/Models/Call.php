@@ -7,6 +7,7 @@ use App\Enums\CallStatus;
 use App\Enums\Disposition;
 use App\Models\Concerns\BelongsToBranch;
 use Database\Factories\CallFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -69,6 +70,12 @@ class Call extends Model
             'ended_at' => 'datetime',
             'disposition_saved_at' => 'datetime',
         ];
+    }
+
+    public function scopePendingOutcome(Builder $query): Builder
+    {
+        return $query->where('disposition_required', true)
+            ->whereNull('disposition_saved_at');
     }
 
     public function branch(): BelongsTo

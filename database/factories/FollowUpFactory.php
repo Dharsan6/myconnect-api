@@ -30,6 +30,7 @@ class FollowUpFactory extends Factory
             'status' => FollowUpStatus::Scheduled,
             'reason' => FollowUpReason::Scheduled,
             'notes' => fake()->sentence(),
+            'completed_at' => null,
             'source_call_id' => null,
         ];
     }

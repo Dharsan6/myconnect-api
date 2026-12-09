@@ -23,8 +23,7 @@ class ProfileResource extends JsonResource
         $this->loadMissing(['branch', 'team']);
 
         $pendingCallId = $this->calls()
-            ->where('disposition_required', true)
-            ->whereNull('disposition_saved_at')
+            ->pendingOutcome()
             ->latest('id')
             ->value('id');
 

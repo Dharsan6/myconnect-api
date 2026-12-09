@@ -31,6 +31,7 @@ class FollowUp extends Model
         'status',
         'reason',
         'notes',
+        'completed_at',
         'source_call_id',
     ];
 
@@ -44,7 +45,24 @@ class FollowUp extends Model
             'status' => FollowUpStatus::class,
             'reason' => FollowUpReason::class,
             'due_at' => 'datetime',
+            'completed_at' => 'datetime',
         ];
+    }
+
+    public function isOverdue(?\Carbon\CarbonInterface $asOf = null): bool
+    {
+        if ($this->status === FollowUpStatus::Completed) {
+            return false;
+        }
+
+        return $this->due_at->lt($asOf ?? now('UTC'));
+    }
+
+    public function effectiveStatus(?\Carbon\CarbonInterface $asOf = null): FollowUpStatus
+    {
+        return $this->isOverdue($asOf)
+            ? FollowUpStatus::Overdue
+            : $this->status;
     }
 
     public function branch(): BelongsTo

@@ -334,6 +334,79 @@ All CRM routes require `Authorization: Bearer <token>` (`auth:sanctum`) and are 
 
 ---
 
+## Today's Work, Follow-ups & Employee Activity (B4)
+
+All B4 routes require `Authorization: Bearer <token>` (`auth:sanctum`).
+
+| Method | Path | Query Params | Purpose |
+|---|---|---|---|
+| `GET` | `/api/v1/me/today` | — | Employee workspace: `pending_outcome`, `assigned_leads`, `callbacks_due_today`, `overdue_follow_ups` |
+| `GET` | `/api/v1/follow-ups` | `status`, `limit` (1–50, default 20), `cursor` | Cursor-paginated follow-ups sorted by `due_at` asc, then `id` asc |
+| `PATCH` | `/api/v1/follow-ups/{id}` | — | `complete` or `reschedule` (with future `due_at`) in one DB transaction |
+| `GET` | `/api/v1/me/activity` | `range` (`today` \| `week` \| `month`, default `week`) | Employee activity counts and recent calls |
+
+### Server-Side Overdue & Activity Metric Definitions
+
+- **Overdue computation**: Computed dynamically on read (`due_at < now('UTC')` and `status != completed`). `GET /api/v1/follow-ups?status=overdue` filters using the same server-side rule.
+- **Business timezone**: Daily/weekly/monthly boundaries use the employee's branch timezone (default `Asia/Kolkata`) converted to UTC for queries.
+- **Activity Metrics (`App\Services\ActivityMetrics`)**:
+  - `outbound_calls`: Outbound calls (`direction = outbound`) belonging to the employee within the reporting window (`COALESCE(started_at, created_at)`).
+  - `answered_calls`: Calls where the **customer leg** answered (`answered_at` non-null within the window; employee-leg-only answers are excluded).
+  - `completed_follow_ups`: Follow-ups assigned to the employee with `status = completed` and `completed_at` within the window (repeated completion taps do not double-count).
+  - `conversions`: Calls with `disposition = converted` and `disposition_saved_at` within the window.
+
+### Example `curl` Commands (Placeholders Only)
+
+1. **Today's workspace**:
+
+   ```bash
+   curl -s http://localhost/api/v1/me/today \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>"
+   ```
+
+2. **List & paginate follow-ups**:
+
+   ```bash
+   curl -s "http://localhost/api/v1/follow-ups?status=overdue&limit=20" \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>"
+
+   curl -s "http://localhost/api/v1/follow-ups?limit=20&cursor=<NEXT_CURSOR>" \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>"
+   ```
+
+3. **Complete or reschedule a follow-up**:
+
+   ```bash
+   curl -s -X PATCH http://localhost/api/v1/follow-ups/10 \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>" \
+     -H "Content-Type: application/json" \
+     -d '{"action":"complete","notes":"Spoke with customer"}'
+
+   curl -s -X PATCH http://localhost/api/v1/follow-ups/10 \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>" \
+     -H "Content-Type: application/json" \
+     -d '{"action":"reschedule","due_at":"2026-12-10T09:00:00Z","notes":"Call tomorrow morning"}'
+   ```
+
+4. **Employee activity metrics**:
+
+   ```bash
+   curl -s "http://localhost/api/v1/me/activity?range=today" \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>"
+   ```
+
+5. **Expected responses**:
+   - `200 OK`: Exact `Today`, `{ data, next_cursor }`, `FollowUp`, or `Activity` shapes per `contract/openapi.yaml`
+   - `401 UNAUTHENTICATED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `422 VALIDATION_FAILED` (invalid `range`/`status`/`action`, missing or past `due_at`, rescheduling a completed follow-up)
+
+### Mobile Handoff Summary (Member A — B4)
+
+- `/me/today`, `/follow-ups`, `/follow-ups/{id}`, and `/me/activity` are ready for `API_MODE=live`.
+- Rely on server-returned `status = "overdue"` rather than computing overdue on the device clock.
+- Repeated `complete` requests are safe and idempotent; rescheduling a completed follow-up returns `422 VALIDATION_FAILED`.
+
+---
+
 ## Health Endpoint
 
 Verify the application is reachable through Nginx:
