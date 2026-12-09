@@ -35,7 +35,7 @@ class CallResource extends JsonResource
             'answered_at' => $this->answered_at?->utc()->format('Y-m-d\TH:i:s\Z'),
             'ended_at' => $this->ended_at?->utc()->format('Y-m-d\TH:i:s\Z'),
             'duration_seconds' => $this->duration_seconds,
-            'disposition_required' => (bool) $this->disposition_required,
+            'disposition_required' => (bool) ($this->disposition_required && $this->disposition_saved_at === null),
             'disposition' => $this->disposition?->value,
             'notes' => $this->notes,
         ];

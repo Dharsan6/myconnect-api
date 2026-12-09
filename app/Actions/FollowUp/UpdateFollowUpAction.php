@@ -16,12 +16,7 @@ class UpdateFollowUpAction
 {
     /**
      * Complete or reschedule a follow-up atomically with row-level locking
-     * and write the corresponding customer interaction when a customer exists.
-     *
-     * Note on unmatched-caller follow-ups (customer_id === null):
-     * The B1 `interactions` schema requires a non-null `customer_id`, so follow-ups
-     * without an associated customer update `follow_ups` (including `completed_at`)
-     * without inventing a placeholder customer or writing an invalid interaction row.
+     * and write the corresponding interaction record (supporting unmatched callers).
      */
     public function execute(
         FollowUp $followUp,
@@ -113,10 +108,6 @@ class UpdateFollowUpAction
         string $summary,
         CarbonImmutable $occurredAt,
     ): void {
-        if ($followUp->customer_id === null) {
-            return;
-        }
-
         Interaction::query()->create([
             'branch_id' => $followUp->branch_id,
             'customer_id' => $followUp->customer_id,

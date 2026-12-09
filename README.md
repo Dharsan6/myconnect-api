@@ -407,6 +407,72 @@ All B4 routes require `Authorization: Bearer <token>` (`auth:sanctum`).
 
 ---
 
+## Calls, Reservation & Mandatory Disposition (B5)
+
+All Calls endpoints require `Authorization: Bearer <token>` (`auth:sanctum`) and are backed by a single authoritative reservation service (`App\Services\StartOutboundCall`) shared across mobile and web entry points.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/api/v1/calls` | Atomically reserve an outbound call (`201` new, `200` idempotent retry, `409` conflict) |
+| `GET` | `/api/v1/calls` | Cursor-paginated call history (`?disposition=pending` for pending outcomes) |
+| `GET` | `/api/v1/calls/{id}` | Single call detail (policy-checked, masked phone, no recording or provider IDs) |
+| `PUT` | `/api/v1/calls/{id}/disposition` | Atomically save outcome, interaction, lead update, and optional callback follow-up |
+
+### Key Behavior & B5 Stub Mode
+
+- **Targets (`POST /api/v1/calls`)**: send `client_request_id` (UUID) plus **exactly one** of `lead_id`, `follow_up_id`, or E.164 `phone`.
+- **Idempotency**: reuse the same `client_request_id` on retries for the same tap; a repeated `(employee_id, client_request_id)` returns the existing call (`HTTP 200`) without creating duplicates or re-queuing `StartPlivoCall`.
+- **HTTP 409 Conflicts**:
+  - `DISPOSITION_REQUIRED`: returns `error.details.pending_call_id` when a prior call has `disposition_required = true` and `disposition_saved_at IS NULL`. Blocks both mobile and web callers until `PUT /calls/{id}/disposition` is saved.
+  - `EMPLOYEE_BUSY`: returned when the employee has an active call (`reserved`, `connecting`, or `answered`).
+- **Mandatory Disposition (`PUT /api/v1/calls/{id}/disposition`)**:
+  - Allowed values: `interested`, `not_interested`, `converted`, `wrong_number`, `callback_requested`.
+  - `callback_at` (future UTC ISO-8601) is **required** when `disposition = callback_requested` and **prohibited** otherwise.
+  - Persists disposition, `Interaction` (supports customerless calls via nullable `interactions.customer_id`), `FollowUp` (when `callback_requested`), and `Lead` status update in one transaction.
+- **B5 Telephony Stub (`NullPlivoClient`)**: live Plivo Voice API calls are disabled until B6. `StartOutboundCall` dispatches `StartPlivoCall` after commit; in B5 local dev, `NullPlivoClient` performs no external HTTP calls and leaves `status = reserved` without falsely marking calls answered.
+
+### Example `curl` Commands (Synthetic Data)
+
+1. **Reserve a call (from a lead or direct E.164 phone)**:
+
+   ```bash
+   curl -s -X POST http://localhost/api/v1/calls \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>" \
+     -H "Content-Type: application/json" \
+     -d '{"lead_id":"1","client_request_id":"11111111-1111-4111-8111-111111111111"}'
+   ```
+
+2. **Find calls awaiting disposition & fetch call detail**:
+
+   ```bash
+   curl -s "http://localhost/api/v1/calls?disposition=pending" \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>"
+
+   curl -s http://localhost/api/v1/calls/1 \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>"
+   ```
+
+3. **Save disposition (with optional callback)**:
+
+   ```bash
+   curl -s -X PUT http://localhost/api/v1/calls/1/disposition \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>" \
+     -H "Content-Type: application/json" \
+     -d '{"disposition":"callback_requested","notes":"Call back tomorrow","callback_at":"2026-12-10T09:00:00Z"}'
+   ```
+
+### Spectator Validation Note
+
+- `hotmeteor/spectator` v3.0.4 has a known limitation translating OpenAPI 3.0 `{ allOf: [ { $ref: ... } ], nullable: true }` schemas (`Call.disposition` and `Today.pending_outcome`). Request schemas (`assertValidRequest()`) and error responses (`403`, `409`, `422`) validate directly via Spectator, while `200`/`201` `Call` and `Today` response payloads are additionally verified with explicit field/type/enum assertions in Pest without modifying `contract/openapi.yaml`.
+
+### Mobile Handoff Summary (Member A — B5)
+
+- Generate one UUID `client_request_id` per Call tap and reuse it on retries (`200` means existing call returned; `201` means newly reserved).
+- On `409 DISPOSITION_REQUIRED`, navigate to the outcome form for `error.details.pending_call_id`; on `409 EMPLOYEE_BUSY`, show active-call message.
+- On `PUT /calls/{id}/disposition`, send `callback_at` (future UTC ISO-8601) only when `disposition == "callback_requested"`.
+
+---
+
 ## Health Endpoint
 
 Verify the application is reachable through Nginx:
@@ -437,7 +503,7 @@ Run only authentication and account tests:
 docker compose exec app php artisan test tests/Feature/Auth tests/Feature/Account tests/Feature/ApiErrorEnvelopeTest.php
 ```
 
-Run the full suite including MySQL 8 concurrency tests against the isolated `myconnect_test` database:
+Run the full suite including MySQL 8 concurrency tests (50 simultaneous `POST /calls`, concurrent retries, concurrent dispositions, and race tests) against the isolated `myconnect_test` database:
 
 ```bash
 docker compose exec app ./vendor/bin/pest -c phpunit.mysql.xml

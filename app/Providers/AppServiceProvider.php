@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Contracts\PlivoClient;
 use App\Models\Call;
 use App\Models\Customer;
 use App\Models\FollowUp;
@@ -14,6 +15,7 @@ use App\Policies\FollowUpPolicy;
 use App\Policies\InteractionPolicy;
 use App\Policies\LeadPolicy;
 use App\Policies\RecordingPolicy;
+use App\Services\Telephony\NullPlivoClient;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -28,7 +30,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->bind(PlivoClient::class, NullPlivoClient::class);
     }
 
     /**

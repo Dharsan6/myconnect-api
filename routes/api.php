@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\ActivityController;
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\CallController;
 use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\CustomerInteractionController;
 use App\Http\Controllers\Api\V1\DeviceTokenController;
@@ -44,5 +45,10 @@ Route::prefix('v1')->group(function (): void {
 
         Route::get('/follow-ups', [FollowUpController::class, 'index']);
         Route::patch('/follow-ups/{followUp}', [FollowUpController::class, 'update'])->whereNumber('followUp');
+
+        Route::post('/calls', [CallController::class, 'store']);
+        Route::get('/calls', [CallController::class, 'index']);
+        Route::get('/calls/{call}', [CallController::class, 'show'])->whereNumber('call');
+        Route::put('/calls/{call}/disposition', [CallController::class, 'saveDisposition'])->whereNumber('call');
     });
 });

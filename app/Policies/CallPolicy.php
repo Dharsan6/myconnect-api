@@ -27,4 +27,13 @@ class CallPolicy
             ownerTeamId: $call->employee?->team_id,
         );
     }
+
+    public function submitDisposition(User $user, Call $call): bool
+    {
+        if (! $this->hasValidBranchAccess($user, $call->branch_id)) {
+            return false;
+        }
+
+        return $call->employee_id === $user->id;
+    }
 }

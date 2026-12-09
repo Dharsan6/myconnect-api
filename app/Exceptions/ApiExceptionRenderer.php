@@ -17,6 +17,23 @@ class ApiExceptionRenderer
 {
     public static function render(Throwable $exception): JsonResponse
     {
+        if ($exception instanceof DispositionRequired) {
+            return self::errorResponse(
+                status: 409,
+                code: 'DISPOSITION_REQUIRED',
+                message: $exception->getMessage(),
+                details: ['pending_call_id' => $exception->pendingCallId],
+            );
+        }
+
+        if ($exception instanceof EmployeeBusy) {
+            return self::errorResponse(
+                status: 409,
+                code: 'EMPLOYEE_BUSY',
+                message: $exception->getMessage(),
+            );
+        }
+
         if ($exception instanceof ValidationException) {
             return self::errorResponse(
                 status: $exception->status,

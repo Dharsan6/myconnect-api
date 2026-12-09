@@ -36,7 +36,16 @@ class InteractionPolicy
 
         $interaction->loadMissing(['customer', 'employee:id,team_id']);
 
-        if ($interaction->customer === null || ! $this->customerPolicy->view($user, $interaction->customer)) {
+        if ($interaction->customer === null) {
+            return $this->canAccessOwnedRecord(
+                user: $user,
+                recordBranchId: $interaction->branch_id,
+                ownerId: $interaction->employee_id,
+                ownerTeamId: $interaction->employee?->team_id,
+            );
+        }
+
+        if (! $this->customerPolicy->view($user, $interaction->customer)) {
             return false;
         }
 

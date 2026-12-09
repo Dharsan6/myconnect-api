@@ -172,7 +172,7 @@ it('handles unmatched-caller follow-ups safely without inventing a customer and 
 
     expect($unmatched->fresh()->completed_at)->not->toBeNull()
         ->and(Customer::count())->toBe(0)
-        ->and(Interaction::count())->toBe(0);
+        ->and(Interaction::where('follow_up_id', $unmatched->id)->whereNull('customer_id')->count())->toBe(1);
 
     // Simulate failure during Interaction creation inside transaction -> follow_up status rolls back!
     $customer = Customer::factory()->create(['branch_id' => $branch->id]);
