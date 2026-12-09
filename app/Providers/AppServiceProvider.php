@@ -2,9 +2,22 @@
 
 namespace App\Providers;
 
+use App\Models\Call;
+use App\Models\Customer;
+use App\Models\FollowUp;
+use App\Models\Interaction;
+use App\Models\Lead;
+use App\Models\Recording;
+use App\Policies\CallPolicy;
+use App\Policies\CustomerPolicy;
+use App\Policies\FollowUpPolicy;
+use App\Policies\InteractionPolicy;
+use App\Policies\LeadPolicy;
+use App\Policies\RecordingPolicy;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
@@ -24,6 +37,13 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         JsonResource::withoutWrapping();
+
+        Gate::policy(Lead::class, LeadPolicy::class);
+        Gate::policy(Customer::class, CustomerPolicy::class);
+        Gate::policy(Call::class, CallPolicy::class);
+        Gate::policy(FollowUp::class, FollowUpPolicy::class);
+        Gate::policy(Interaction::class, InteractionPolicy::class);
+        Gate::policy(Recording::class, RecordingPolicy::class);
 
         RateLimiter::for('auth', function (Request $request): Limit {
             $identifier = mb_strtolower(trim((string) $request->input('employee_identifier', '')));

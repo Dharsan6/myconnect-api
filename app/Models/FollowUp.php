@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\FollowUpQueue;
 use App\Enums\FollowUpReason;
 use App\Enums\FollowUpStatus;
+use App\Models\Concerns\BelongsToBranch;
 use Database\Factories\FollowUpFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,7 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class FollowUp extends Model
 {
     /** @use HasFactory<FollowUpFactory> */
-    use HasFactory;
+    use BelongsToBranch, HasFactory;
 
     /**
      * @var list<string>

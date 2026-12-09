@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\CallDirection;
 use App\Enums\CallStatus;
 use App\Enums\Disposition;
+use App\Models\Concerns\BelongsToBranch;
 use Database\Factories\CallFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -15,7 +16,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class Call extends Model
 {
     /** @use HasFactory<CallFactory> */
-    use HasFactory;
+    use BelongsToBranch, HasFactory;
 
     /**
      * @var list<string>

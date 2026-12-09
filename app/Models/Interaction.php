@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\InteractionType;
+use App\Models\Concerns\BelongsToBranch;
 use Database\Factories\InteractionFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,7 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class Interaction extends Model
 {
     /** @use HasFactory<InteractionFactory> */
-    use HasFactory;
+    use BelongsToBranch, HasFactory;
 
     /**
      * @var list<string>

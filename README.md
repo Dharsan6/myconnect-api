@@ -242,6 +242,98 @@ All API endpoints are served under `/api/v1` and return JSON using the shared co
 
 ---
 
+## CRM Read Endpoints & Branch Isolation (B3)
+
+All CRM routes require `Authorization: Bearer <token>` (`auth:sanctum`) and are protected by both `BelongsToBranch` (`BranchScope`) and Laravel Policies.
+
+| Method | Path | Query Params | Purpose |
+|---|---|---|---|
+| `GET` | `/api/v1/leads` | `q`, `status`, `limit` (1–50, default 20), `cursor` | Authorized leads sorted by `next_action_at` asc (nulls last), then `id` asc |
+| `GET` | `/api/v1/leads/{id}` | — | Lead detail with embedded `customer` |
+| `GET` | `/api/v1/customers/{id}` | — | Customer profile (when authorized) |
+| `GET` | `/api/v1/customers/{id}/interactions` | `limit` (1–50, default 20), `cursor` | Customer timeline ordered newest first (`occurred_at` desc, `id` desc) |
+
+### Role, Branch & Phone Masking Rules
+
+- **`super_admin`**: accesses permitted records across all branches; receives full E.164 `phone` on `Customer`.
+- **`branch_admin`**: accesses all records in their own branch; receives full E.164 `phone` on `Customer`.
+- **`team_leader`**: accesses records owned by themselves or members of their own team in their branch; receives full E.164 `phone` on authorized `Customer` records.
+- **`employee`**: accesses only their own assigned leads, own calls, own follow-ups, and derived customers/interactions in their branch. List phone numbers are masked (e.g. `+91 98••• ••210`), and unmasked `phone` is omitted on `Customer` / `LeadDetail` for employees.
+- **Recordings & Provider IDs**: never returned on employee CRM endpoints (`RecordingPolicy` restricts recording access to `super_admin` and same-branch `branch_admin`).
+- **Trusted system context**: seeders, Artisan commands, and future queued jobs/verified webhooks bypass `BranchScope` only outside HTTP user routes or explicitly via `App\Models\Scopes\BranchScope::withoutBranchScope(...)`. Unauthenticated HTTP requests fail closed.
+
+### CRM Examples (Synthetic Data)
+
+1. **Search, filter, and paginate leads**:
+
+   ```bash
+   curl -s "http://localhost/api/v1/leads?q=Aarav&status=interested&limit=20" \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>"
+   ```
+
+   Response (`200 OK`):
+
+   ```json
+   {
+     "data": [
+       {
+         "id": "12",
+         "customer_id": "12",
+         "customer_name": "Aarav Sharma",
+         "phone_masked": "+91 98••• ••210",
+         "status": "interested",
+         "next_action": "Follow up on demo feedback",
+         "next_action_at": "2026-12-10T09:00:00Z",
+         "last_contacted_at": null
+       }
+     ],
+     "next_cursor": null
+   }
+   ```
+
+   Pass `next_cursor` back as `?cursor=<opaque>` to fetch the next page.
+
+2. **Lead detail & Customer detail**:
+
+   ```bash
+   curl -s http://localhost/api/v1/leads/12 -H "Authorization: Bearer <SANCTUM_TOKEN>"
+   curl -s http://localhost/api/v1/customers/12 -H "Authorization: Bearer <SANCTUM_TOKEN>"
+   ```
+
+   `Customer` shape (note `phone` is omitted for `employee` role):
+
+   ```json
+   {
+     "id": "12",
+     "name": "Aarav Sharma",
+     "email": "aarav.sharma@example.in",
+     "city": "Bengaluru",
+     "tags": ["inbound-web"]
+   }
+   ```
+
+3. **Customer interaction history**:
+
+   ```bash
+   curl -s "http://localhost/api/v1/customers/12/interactions?limit=20" \
+     -H "Authorization: Bearer <SANCTUM_TOKEN>"
+   ```
+
+4. **Expected error responses**:
+   - `401 UNAUTHENTICATED`: missing/invalid bearer token
+   - `403 FORBIDDEN`: same-branch record belonging to another employee/team
+   - `404 NOT_FOUND`: non-existent ID, invalid ID format, or cross-branch record
+   - `422 VALIDATION_FAILED`: invalid `status`, `limit` out of `1..50`, or malformed `cursor`
+
+### Mobile Handoff Summary (Member A)
+
+- All four CRM endpoints are live under `/api/v1` and validated against `contract/openapi.yaml`.
+- Display `phone_masked` verbatim (`+91 98••• ••210`); do not expect `customer.phone` when signed in as an `employee`.
+- Treat both `403` and `404` as "record not available" per `contract/CONVENTIONS.md`.
+- Send `next_cursor` opaque string verbatim in `?cursor=` when non-null.
+
+---
+
 ## Health Endpoint
 
 Verify the application is reachable through Nginx:
@@ -270,6 +362,12 @@ Run only authentication and account tests:
 
 ```bash
 docker compose exec app php artisan test tests/Feature/Auth tests/Feature/Account tests/Feature/ApiErrorEnvelopeTest.php
+```
+
+Run the full suite including MySQL 8 concurrency tests against the isolated `myconnect_test` database:
+
+```bash
+docker compose exec app ./vendor/bin/pest -c phpunit.mysql.xml
 ```
 
 Validate the shared OpenAPI contract (`contract/openapi.yaml`) with Spectator:
