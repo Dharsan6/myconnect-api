@@ -495,6 +495,24 @@ B6 adds live Plivo Voice REST API initiation (`LivePlivoClient`, disabled by def
 
 ---
 
+## Inbound IVR, Employee Routing & Missed-Call Callbacks (B8)
+
+- **Webhook Routes (Plivo V3 HMAC-SHA256 authenticated)**:
+  - `GET|POST /webhooks/plivo/inbound/answer` (IVR `<GetInput>` prompt + `<Redirect>` timeout fallback)
+  - `GET|POST /webhooks/plivo/inbound/extension` (employee lock/eligibility check, `<Dial>` routing, or queue fallback)
+  - `POST /webhooks/plivo/inbound/dial-result` (`<Dial action>` -> connected outcome vs single `missed_call` follow-up)
+  - `POST /webhooks/plivo/inbound/dial-callback` (`<Dial callbackUrl>` live events + delayed-answer reconciliation)
+  - `POST /webhooks/plivo/inbound/hangup` (caller drop during IVR -> queue fallback)
+- **Setup & Operations Guide**: See [docs/plivo-b8-inbound-setup.md](docs/plivo-b8-inbound-setup.md) for IVR configuration, queue visibility rules, customer matching, and live acceptance steps.
+
+### Mobile Handoff Summary (Member A — B8)
+
+- **Inbound call state**: Inbound calls appear in `GET /api/v1/calls`, `GET /api/v1/me` (`pending_call_id`), and `GET /api/v1/me/today` (`pending_outcome`) with `direction: "inbound"`. `answered` / `answered_at` reflects when the **employee answered** the incoming call (never mere IVR pickup), and completed connected inbound calls block new outbound calls (`409 DISPOSITION_REQUIRED`) until `PUT /api/v1/calls/{id}/disposition` is saved.
+- **Missed-call follow-ups**: Unanswered/busy inbound calls create at most one `FollowUp` (`reason: "missed_call"`, `status: "scheduled"`) in `GET /api/v1/follow-ups` (`callback_phone_masked` shown when unmatched). Unassigned branch/organization queue items remain hidden from telecallers.
+- **Future notifications (B9/B10)**: Domain events `InboundCallReceived`, `MissedCallCreated`, `CallUpdated`, `CallDispositionRequired`, and `FollowUpChanged` fire cleanly post-commit, ready for FCM push and Reverb wiring in B9–B10.
+
+---
+
 ## Health Endpoint
 
 Verify the application is reachable through Nginx:

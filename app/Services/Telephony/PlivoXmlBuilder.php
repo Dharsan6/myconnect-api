@@ -49,4 +49,59 @@ class PlivoXmlBuilder
 
         return (string) $response->toXML(true);
     }
+
+    public function inboundIvrPrompt(Call $call, string $promptText): string
+    {
+        $response = new Response();
+
+        $getInput = $response->addGetInput([
+            'action' => $this->urlBuilder->inboundExtensionUrl($call),
+            'method' => 'POST',
+            'inputType' => 'dtmf',
+            'executionTimeout' => '10',
+            'digitEndTimeout' => '3',
+            'finishOnKey' => '#',
+            'numDigits' => '6',
+            'redirect' => 'true',
+        ]);
+
+        $getInput->addSpeak($promptText);
+
+        // If caller provides no DTMF digits before executionTimeout, route cleanly to timeout fallback
+        $response->addRedirect(
+            $this->urlBuilder->inboundExtensionUrl($call, timeout: true),
+            ['method' => 'POST'],
+        );
+
+        return (string) $response->toXML(true);
+    }
+
+    public function inboundDialEmployee(Call $call, string $callerId, string $employeePhone): string
+    {
+        $response = new Response();
+
+        $dial = $response->addDial([
+            'callerId' => $callerId,
+            'timeout' => (string) max(5, (int) config('services.plivo.inbound_dial_timeout', 25)),
+            'timeLimit' => (string) max(60, (int) config('services.plivo.dial_time_limit', 3600)),
+            'redirect' => 'false',
+            'action' => $this->urlBuilder->inboundDialResultUrl($call),
+            'method' => 'POST',
+            'callbackUrl' => $this->urlBuilder->inboundDialCallbackUrl($call),
+            'callbackMethod' => 'POST',
+        ]);
+
+        $dial->addNumber($employeePhone);
+
+        return (string) $response->toXML(true);
+    }
+
+    public function inboundSpeakAndHangup(string $message): string
+    {
+        $response = new Response();
+        $response->addSpeak($message);
+        $response->add(new Hangup());
+
+        return (string) $response->toXML(true);
+    }
 }

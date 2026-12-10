@@ -45,6 +45,8 @@ class PlivoWebhookPayloadSanitizer
         'AnswerTime',
         'StartTime',
         'EndTime',
+        'Digits',
+        'ivr_timeout',
     ];
 
     /**
@@ -112,6 +114,32 @@ class PlivoWebhookPayloadSanitizer
                 $payload['DialALegUUID'] ?? $callRef,
                 $payload['DialBLegUUID'] ?? 'none',
                 strtolower((string) ($payload['DialStatus'] ?? 'completed')),
+            ),
+            'inbound-answer' => sprintf('plivo:inbound:answer:%s', $callRef),
+            'inbound-extension' => sprintf(
+                'plivo:inbound:extension:%s:%s:%s',
+                $callRef,
+                (string) ($payload['Digits'] ?? ($payload['ivr_timeout'] ?? 'none')),
+                (string) ($payload['attempt'] ?? '0'),
+            ),
+            'inbound-dial-callback' => sprintf(
+                'plivo:inbound:dial-callback:%s:%s:%s:%s',
+                $payload['DialALegUUID'] ?? $callRef,
+                $payload['DialBLegUUID'] ?? 'none',
+                strtolower((string) ($payload['DialAction'] ?? $payload['Event'] ?? 'event')),
+                strtolower((string) ($payload['DialBLegStatus'] ?? 'unknown')),
+            ),
+            'inbound-dial-result' => sprintf(
+                'plivo:inbound:dial-result:%s:%s:%s',
+                $payload['DialALegUUID'] ?? $callRef,
+                $payload['DialBLegUUID'] ?? 'none',
+                strtolower((string) ($payload['DialStatus'] ?? 'completed')),
+            ),
+            'inbound-hangup' => sprintf(
+                'plivo:inbound:hangup:%s:%s:%s',
+                $callRef,
+                strtolower((string) ($payload['CallStatus'] ?? 'completed')),
+                strtolower((string) ($payload['HangupCause'] ?? 'none')),
             ),
             default => sprintf('plivo:%s:%s', $handler, sha1(json_encode($payload) ?: $handler)),
         };

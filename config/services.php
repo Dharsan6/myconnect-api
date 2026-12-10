@@ -47,6 +47,8 @@ return [
         'ring_timeout' => (int) env('PLIVO_RING_TIMEOUT', 30),
         'dial_timeout' => (int) env('PLIVO_DIAL_TIMEOUT', 30),
         'dial_time_limit' => (int) env('PLIVO_DIAL_TIME_LIMIT', 3600),
+        'inbound_ivr_max_retries' => (int) env('PLIVO_INBOUND_IVR_RETRIES', 2),
+        'inbound_dial_timeout' => (int) env('PLIVO_INBOUND_DIAL_TIMEOUT', 25),
     ],
 
 ];

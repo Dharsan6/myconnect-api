@@ -7,7 +7,6 @@ use App\Enums\CallInitiationState;
 use App\Enums\CallStatus;
 use App\Events\CallUpdated;
 use App\Http\Controllers\Controller;
-use App\Jobs\ProcessPlivoWebhookEvent;
 use App\Models\Call;
 use App\Models\Scopes\BranchScope;
 use App\Models\User;
@@ -15,9 +14,8 @@ use App\Models\WebhookEvent;
 use App\Services\Telephony\PlivoWebhookPayloadSanitizer;
 use App\Services\Telephony\PlivoXmlBuilder;
 use App\Services\Telephony\ProcessPlivoCallWebhook;
+use App\Services\Telephony\WebhookEventDispatcher;
 use Carbon\CarbonImmutable;
-use Illuminate\Database\QueryException;
-use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
@@ -37,6 +35,7 @@ class PlivoOutboundWebhookController extends Controller
         private readonly PlivoWebhookPayloadSanitizer $sanitizer,
         private readonly PlivoXmlBuilder $xmlBuilder,
         private readonly ProcessPlivoCallWebhook $processor,
+        private readonly WebhookEventDispatcher $dispatcher,
     ) {}
 
     public function answer(Request $request): Response
@@ -226,85 +225,31 @@ class PlivoOutboundWebhookController extends Controller
 
     public function ring(Request $request): Response
     {
-        $this->persistAndQueue($request, 'ring');
+        $this->dispatcher->persistAndQueue($request, 'ring');
 
         return response('', 200);
     }
 
     public function hangup(Request $request): Response
     {
-        $this->persistAndQueue($request, 'hangup');
+        $this->dispatcher->persistAndQueue($request, 'hangup');
 
         return response('', 200);
     }
 
     public function dialCallback(Request $request): Response
     {
-        $this->persistAndQueue($request, 'dial-callback');
+        $this->dispatcher->persistAndQueue($request, 'dial-callback');
 
         return response('', 200);
     }
 
     public function dialAction(Request $request): Response
     {
-        $this->persistAndQueue($request, 'dial-action');
+        $this->dispatcher->persistAndQueue($request, 'dial-action');
 
         return response($this->xmlBuilder->emptyResponse(), 200, [
             'Content-Type' => 'application/xml; charset=utf-8',
         ]);
-    }
-
-    private function persistAndQueue(Request $request, string $handler): void
-    {
-        $sanitized = $this->sanitizer->sanitize($request, $handler);
-        $uniqueKey = $this->sanitizer->uniqueKey($handler, $sanitized);
-        $nowUtc = CarbonImmutable::now('UTC');
-
-        $eventToDispatch = DB::transaction(function () use ($sanitized, $uniqueKey, $nowUtc): ?int {
-            $existing = WebhookEvent::query()->where('unique_key', $uniqueKey)->lockForUpdate()->first();
-            if ($existing !== null) {
-                if ($existing->processed_at !== null) {
-                    return null;
-                }
-
-                // Only re-dispatch an unprocessed event if dispatch previously failed or stalled > 10s
-                if ($existing->last_dispatched_at === null || $existing->last_dispatched_at->lte($nowUtc->subSeconds(10))) {
-                    $existing->forceFill(['last_dispatched_at' => $nowUtc])->save();
-
-                    return $existing->id;
-                }
-
-                return null;
-            }
-
-            try {
-                $created = WebhookEvent::query()->create([
-                    'provider' => 'plivo',
-                    'unique_key' => $uniqueKey,
-                    'payload' => $sanitized,
-                    'processed_at' => null,
-                    'last_dispatched_at' => $nowUtc,
-                ]);
-
-                return $created->id;
-            } catch (UniqueConstraintViolationException|QueryException) {
-                return null;
-            }
-        });
-
-        if ($eventToDispatch !== null) {
-            try {
-                ProcessPlivoWebhookEvent::dispatch($eventToDispatch);
-            } catch (\Throwable $e) {
-                // Ensure failed queue dispatch clears last_dispatched_at so retries/recovery pick it up
-                WebhookEvent::query()
-                    ->whereKey($eventToDispatch)
-                    ->whereNull('processed_at')
-                    ->update([
-                        'last_dispatched_at' => null,
-                        'last_error' => substr($e->getMessage(), 0, 250),
-                    ]);
-            }
-        }
     }
 }

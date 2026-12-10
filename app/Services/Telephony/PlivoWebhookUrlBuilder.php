@@ -73,6 +73,28 @@ class PlivoWebhookUrlBuilder
         return $this->buildUrl('/webhooks/plivo/outbound/dial-callback', $call->id, $https);
     }
 
+    public function inboundExtensionUrl(Call $call, bool $timeout = false, ?bool $requireHttps = null): string
+    {
+        $https = $requireHttps ?? (bool) config('services.plivo.live_enabled', false);
+        $url = $this->buildUrl('/webhooks/plivo/inbound/extension', $call->id, $https);
+
+        return $timeout ? $url.'&ivr_timeout=1' : $url;
+    }
+
+    public function inboundDialResultUrl(Call $call, ?bool $requireHttps = null): string
+    {
+        $https = $requireHttps ?? (bool) config('services.plivo.live_enabled', false);
+
+        return $this->buildUrl('/webhooks/plivo/inbound/dial-result', $call->id, $https);
+    }
+
+    public function inboundDialCallbackUrl(Call $call, ?bool $requireHttps = null): string
+    {
+        $https = $requireHttps ?? (bool) config('services.plivo.live_enabled', false);
+
+        return $this->buildUrl('/webhooks/plivo/inbound/dial-callback', $call->id, $https);
+    }
+
     private function buildUrl(string $path, int $callId, bool $requireHttps): string
     {
         return $this->baseUrl($requireHttps).$path.'?call_id='.$callId;

@@ -2,11 +2,16 @@
 
 namespace App\Services\Telephony;
 
+use App\Enums\CallDirection;
 use App\Enums\CallInitiationState;
 use App\Enums\CallStatus;
+use App\Enums\FollowUpReason;
+use App\Enums\FollowUpStatus;
 use App\Events\CallDispositionRequired;
 use App\Events\CallUpdated;
 use App\Models\Call;
+use App\Models\FollowUp;
+use App\Models\Interaction;
 use App\Models\Scopes\BranchScope;
 use App\Models\User;
 use App\Models\WebhookEvent;
@@ -21,6 +26,10 @@ use Illuminate\Support\Facades\DB;
  */
 class ProcessPlivoCallWebhook
 {
+    public function __construct(
+        private readonly CreateMissedCallFollowUp $missedCallCreator,
+    ) {}
+
     public function processEvent(int $webhookEventId): void
     {
         /** @var WebhookEvent|null $event */
@@ -123,6 +132,11 @@ class ProcessPlivoCallWebhook
 
         $aLegUuid = $payload['DialALegUUID'] ?? $payload['ALegUUID'] ?? $payload['CallUUID'] ?? null;
         if (is_string($aLegUuid) && $aLegUuid !== '') {
+            $inboundCall = Call::query()->where('provider_inbound_call_uuid', $aLegUuid)->first();
+            if ($inboundCall !== null) {
+                return $inboundCall;
+            }
+
             $call = Call::query()->where('employee_leg_uuid', $aLegUuid)->first();
             if ($call !== null) {
                 return $call;
@@ -131,7 +145,12 @@ class ProcessPlivoCallWebhook
 
         $bLegUuid = $payload['DialBLegUUID'] ?? null;
         if (is_string($bLegUuid) && $bLegUuid !== '') {
-            return Call::query()->where('customer_leg_uuid', $bLegUuid)->first();
+            $outboundCustomer = Call::query()->where('customer_leg_uuid', $bLegUuid)->first();
+            if ($outboundCustomer !== null) {
+                return $outboundCustomer;
+            }
+
+            return Call::query()->where('employee_leg_uuid', $bLegUuid)->first();
         }
 
         return null;
@@ -142,6 +161,30 @@ class ProcessPlivoCallWebhook
      */
     public function hasConflictingIdentifiers(Call $call, array $payload): bool
     {
+        if ($call->direction === CallDirection::Inbound) {
+            $aLegUuid = $payload['DialALegUUID'] ?? $payload['ALegUUID'] ?? $payload['CallUUID'] ?? null;
+            if (
+                is_string($aLegUuid)
+                && $aLegUuid !== ''
+                && $call->provider_inbound_call_uuid !== null
+                && ! hash_equals($call->provider_inbound_call_uuid, $aLegUuid)
+            ) {
+                return true;
+            }
+
+            $bLegUuid = $payload['DialBLegUUID'] ?? null;
+            if (
+                is_string($bLegUuid)
+                && $bLegUuid !== ''
+                && $call->employee_leg_uuid !== null
+                && ! hash_equals($call->employee_leg_uuid, $bLegUuid)
+            ) {
+                return true;
+            }
+
+            return false;
+        }
+
         $requestUuid = $payload['RequestUUID'] ?? $payload['ALegRequestUUID'] ?? null;
         if (
             is_string($requestUuid)
@@ -172,6 +215,27 @@ class ProcessPlivoCallWebhook
     {
         $nowUtc = CarbonImmutable::now('UTC');
         $changed = false;
+
+        if ($call->direction === CallDirection::Inbound) {
+            $aLegUuid = $this->nonEmptyString($payload['DialALegUUID'] ?? $payload['ALegUUID'] ?? $payload['CallUUID'] ?? null);
+            if ($aLegUuid !== null && $call->customer_leg_uuid === null) {
+                $call->customer_leg_uuid = $aLegUuid;
+                $changed = true;
+            }
+
+            $bLegUuid = $this->nonEmptyString($payload['DialBLegUUID'] ?? null);
+            if ($bLegUuid !== null && $call->employee_leg_uuid === null) {
+                $call->employee_leg_uuid = $bLegUuid;
+                $changed = true;
+            }
+
+            return match ($handler) {
+                'inbound-dial-callback' => $this->applyInboundDialCallback($call, $payload, $nowUtc) || $changed,
+                'inbound-dial-result' => $this->applyInboundDialResult($call, $payload, $nowUtc) || $changed,
+                'inbound-hangup' => $this->applyInboundHangup($call, $payload, $nowUtc) || $changed,
+                default => $changed,
+            };
+        }
 
         $requestUuid = $this->nonEmptyString($payload['RequestUUID'] ?? $payload['ALegRequestUUID'] ?? null);
         if ($requestUuid !== null && $call->provider_request_uuid === null) {
@@ -467,6 +531,257 @@ class ProcessPlivoCallWebhook
         }
 
         return $changed;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function applyInboundDialCallback(Call $call, array $payload, CarbonImmutable $nowUtc): bool
+    {
+        $dialAction = strtolower((string) ($payload['DialAction'] ?? $payload['Event'] ?? ''));
+        $bLegStatus = strtolower((string) ($payload['DialBLegStatus'] ?? ''));
+        $bLegUuid = $this->nonEmptyString($payload['DialBLegUUID'] ?? null);
+        $bLegDuration = $this->nonNegativeInt($payload['DialBLegDuration'] ?? $payload['DialBLegBillDuration'] ?? null);
+
+        if ($dialAction === 'ring' || $dialAction === 'dialring' || $bLegStatus === 'ringing') {
+            return $this->applyEmployeeRing($call);
+        }
+
+        // For inbound calls, B-leg answer/connected means the routed employee answered the caller!
+        if (
+            $dialAction === 'answer'
+            || $dialAction === 'connected'
+            || $dialAction === 'dialanswer'
+            || ($bLegStatus === 'in-progress' && $bLegUuid !== null)
+        ) {
+            $changed = $this->recordCustomerAnswered($call, $this->parseTimestamp($payload['AnswerTime'] ?? null) ?? $nowUtc);
+            $this->reconcilePrematureMissedCallFollowUp($call);
+            if ($call->b_leg_reconciled_at === null) {
+                $call->b_leg_reconciled_at = $nowUtc;
+                $changed = true;
+            }
+
+            return $changed;
+        }
+
+        if ($dialAction === 'hangup' || $dialAction === 'dialhangup') {
+            $endedAt = $this->parseTimestamp($payload['EndTime'] ?? null) ?? $nowUtc;
+
+            $employeeAnswered = $call->answered_at !== null
+                || ($bLegStatus === 'completed' && ($bLegUuid !== null || $call->employee_leg_uuid !== null))
+                || ($bLegDuration !== null && $bLegDuration > 0);
+
+            if ($employeeAnswered) {
+                $changed = $this->recordCustomerAnswered(
+                    $call,
+                    $bLegDuration !== null ? $endedAt->subSeconds($bLegDuration) : $endedAt,
+                );
+                $this->reconcilePrematureMissedCallFollowUp($call);
+
+                if ($call->status !== CallStatus::Ended) {
+                    $call->status = CallStatus::Ended;
+                    $changed = true;
+                }
+                if ($call->ended_at === null) {
+                    $call->ended_at = $endedAt;
+                    $changed = true;
+                }
+                if ($call->b_leg_reconciled_at === null) {
+                    $call->b_leg_reconciled_at = $endedAt;
+                    $changed = true;
+                }
+                if ($bLegDuration !== null && ($call->duration_seconds === null || $call->duration_seconds !== $bLegDuration)) {
+                    $call->duration_seconds = $bLegDuration;
+                    $changed = true;
+                } elseif ($call->duration_seconds === null && $call->answered_at !== null) {
+                    $call->duration_seconds = max(0, (int) $call->answered_at->diffInSeconds($call->ended_at));
+                    $changed = true;
+                }
+
+                return $changed;
+            }
+
+            if ($this->isTerminal($call->status)) {
+                $changed = false;
+                if ($call->b_leg_reconciled_at === null) {
+                    $call->b_leg_reconciled_at = $endedAt;
+                    $changed = true;
+                }
+                $this->missedCallCreator->execute($call);
+
+                return $changed;
+            }
+
+            $terminal = match ($bLegStatus) {
+                'busy' => CallStatus::Busy,
+                'failed' => CallStatus::Failed,
+                default => CallStatus::Unanswered,
+            };
+
+            $call->status = $terminal;
+            $call->ended_at ??= $endedAt;
+            $call->b_leg_reconciled_at ??= $endedAt;
+            $call->disposition_required = false;
+            $call->save();
+
+            $this->missedCallCreator->execute($call, $terminal);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function applyInboundDialResult(Call $call, array $payload, CarbonImmutable $nowUtc): bool
+    {
+        $dialStatus = strtolower((string) ($payload['DialStatus'] ?? ''));
+        $bLegUuid = $this->nonEmptyString($payload['DialBLegUUID'] ?? null);
+        $bLegDuration = $this->nonNegativeInt($payload['DialBLegDuration'] ?? $payload['DialBLegBillDuration'] ?? null);
+        $endedAt = $this->parseTimestamp($payload['EndTime'] ?? null) ?? $nowUtc;
+
+        $employeeAnswered = $call->answered_at !== null
+            || ($dialStatus === 'completed' && ($bLegUuid !== null || $call->employee_leg_uuid !== null || ($bLegDuration ?? 0) > 0));
+
+        if ($employeeAnswered) {
+            $changed = $this->recordCustomerAnswered(
+                $call,
+                $bLegDuration !== null ? $endedAt->subSeconds($bLegDuration) : $endedAt,
+            );
+            $this->reconcilePrematureMissedCallFollowUp($call);
+
+            if ($call->status !== CallStatus::Ended) {
+                $call->status = CallStatus::Ended;
+                $changed = true;
+            }
+            if ($call->ended_at === null) {
+                $call->ended_at = $endedAt;
+                $changed = true;
+            }
+            if ($call->b_leg_reconciled_at === null) {
+                $call->b_leg_reconciled_at = $endedAt;
+                $changed = true;
+            }
+            if ($bLegDuration !== null && $call->duration_seconds === null) {
+                $call->duration_seconds = $bLegDuration;
+                $changed = true;
+            } elseif ($call->duration_seconds === null && $call->answered_at !== null) {
+                $call->duration_seconds = max(0, (int) $call->answered_at->diffInSeconds($call->ended_at));
+                $changed = true;
+            }
+
+            return $changed;
+        }
+
+        if ($this->isTerminal($call->status)) {
+            $changed = false;
+            if ($call->b_leg_reconciled_at === null) {
+                $call->b_leg_reconciled_at = $endedAt;
+                $changed = true;
+            }
+            $this->missedCallCreator->execute($call);
+
+            return $changed;
+        }
+
+        $terminal = match ($dialStatus) {
+            'busy' => CallStatus::Busy,
+            'failed' => CallStatus::Failed,
+            default => CallStatus::Unanswered,
+        };
+
+        $call->status = $terminal;
+        $call->ended_at ??= $endedAt;
+        $call->b_leg_reconciled_at ??= $endedAt;
+        $call->disposition_required = false;
+        $call->save();
+
+        $this->missedCallCreator->execute($call, $terminal);
+
+        return true;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function applyInboundHangup(Call $call, array $payload, CarbonImmutable $nowUtc): bool
+    {
+        $rawStatus = strtolower((string) ($payload['CallStatus'] ?? 'completed'));
+        $payloadDuration = $this->nonNegativeInt($payload['BillDuration'] ?? $payload['Duration'] ?? null);
+        $endedAt = $this->parseTimestamp($payload['EndTime'] ?? null) ?? $nowUtc;
+
+        if ($call->answered_at !== null) {
+            $changed = false;
+            if ($call->status !== CallStatus::Ended) {
+                $call->status = CallStatus::Ended;
+                $changed = true;
+            }
+            if ($call->ended_at === null) {
+                $call->ended_at = $endedAt;
+                $changed = true;
+            }
+            if ($call->duration_seconds === null) {
+                $call->duration_seconds = $payloadDuration ?? max(0, (int) $call->answered_at->diffInSeconds($call->ended_at));
+                $changed = true;
+            }
+            if (! $call->disposition_required) {
+                $call->disposition_required = true;
+                $changed = true;
+            }
+
+            return $changed;
+        }
+
+        if ($this->isTerminal($call->status)) {
+            return false;
+        }
+
+        $terminal = match ($rawStatus) {
+            'busy' => CallStatus::Busy,
+            'failed' => CallStatus::Failed,
+            default => CallStatus::Unanswered,
+        };
+
+        $call->status = $terminal;
+        $call->ended_at ??= $endedAt;
+        $call->disposition_required = false;
+
+        // If caller hung up during IVR before any employee dial was started, finalize missed callback immediately.
+        if ($call->dial_started_at === null) {
+            $call->b_leg_reconciled_at ??= $endedAt;
+            $call->save();
+            $this->missedCallCreator->execute($call, $terminal, 'Caller hung up during IVR before reaching an employee.');
+        }
+
+        return true;
+    }
+
+    /**
+     * If delayed authoritative answer evidence arrives after premature missed-call processing,
+     * remove any un-worked missed-call follow-up so a connected call never keeps an inconsistent callback task.
+     */
+    private function reconcilePrematureMissedCallFollowUp(Call $call): void
+    {
+        $followUp = FollowUp::query()
+            ->where('source_call_id', $call->id)
+            ->where('reason', FollowUpReason::MissedCall->value)
+            ->lockForUpdate()
+            ->first();
+
+        if ($followUp === null) {
+            return;
+        }
+
+        $hasInteractionHistory = Interaction::query()
+            ->where('follow_up_id', $followUp->id)
+            ->exists();
+
+        if ($followUp->status === FollowUpStatus::Scheduled && ! $hasInteractionHistory) {
+            $followUp->delete();
+            $call->missed_call_processed_at = null;
+        }
     }
 
     private function isTerminal(CallStatus $status): bool

@@ -33,14 +33,17 @@ class Call extends Model
         'status',
         'client_request_id',
         'provider_request_uuid',
+        'provider_inbound_call_uuid',
         'employee_leg_uuid',
         'customer_leg_uuid',
         'initiation_state',
         'initiation_claimed_at',
         'initiation_attempts',
+        'ivr_attempts',
         'initiation_error_code',
         'dial_started_at',
         'b_leg_reconciled_at',
+        'missed_call_processed_at',
         'counterparty_phone',
         'started_at',
         'answered_at',
@@ -55,6 +58,7 @@ class Call extends Model
     protected $attributes = [
         'initiation_state' => CallInitiationState::Pending->value,
         'initiation_attempts' => 0,
+        'ivr_attempts' => 0,
     ];
 
     /**
@@ -64,14 +68,17 @@ class Call extends Model
      */
     protected $hidden = [
         'provider_request_uuid',
+        'provider_inbound_call_uuid',
         'employee_leg_uuid',
         'customer_leg_uuid',
         'initiation_state',
         'initiation_claimed_at',
         'initiation_attempts',
+        'ivr_attempts',
         'initiation_error_code',
         'dial_started_at',
         'b_leg_reconciled_at',
+        'missed_call_processed_at',
     ];
 
     /**
@@ -86,10 +93,12 @@ class Call extends Model
             'disposition' => Disposition::class,
             'disposition_required' => 'boolean',
             'initiation_attempts' => 'integer',
+            'ivr_attempts' => 'integer',
             'duration_seconds' => 'integer',
             'initiation_claimed_at' => 'datetime',
             'dial_started_at' => 'datetime',
             'b_leg_reconciled_at' => 'datetime',
+            'missed_call_processed_at' => 'datetime',
             'started_at' => 'datetime',
             'answered_at' => 'datetime',
             'ended_at' => 'datetime',

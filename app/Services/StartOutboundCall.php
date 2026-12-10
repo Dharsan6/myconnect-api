@@ -15,6 +15,7 @@ use App\Models\FollowUp;
 use App\Models\Lead;
 use App\Models\Scopes\BranchScope;
 use App\Models\User;
+use App\Services\Telephony\EmployeeCallOccupancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -30,6 +31,9 @@ use Illuminate\Validation\ValidationException;
  */
 class StartOutboundCall
 {
+    public function __construct(
+        private readonly EmployeeCallOccupancy $occupancy,
+    ) {}
     /**
      * Reserve an outbound call for the given employee or return an existing idempotent reservation.
      *
@@ -97,38 +101,12 @@ class StartOutboundCall
             }
 
             // 3. Active call block (reserved, connecting, answered)
-            $hasActiveCall = Call::query()
-                ->withoutGlobalScope(BranchScope::class)
-                ->where('employee_id', $lockedEmployee->id)
-                ->whereIn('status', [
-                    CallStatus::Reserved->value,
-                    CallStatus::Connecting->value,
-                    CallStatus::Answered->value,
-                ])
-                ->lockForUpdate()
-                ->exists();
-
-            if ($hasActiveCall) {
+            if ($this->occupancy->hasActiveCall($lockedEmployee->id)) {
                 throw new EmployeeBusy();
             }
 
             // 3b. Block while previous call has unresolved initiation or delayed B-leg reconciliation
-            $hasUnresolvedTelephonyCall = Call::query()
-                ->withoutGlobalScope(BranchScope::class)
-                ->where('employee_id', $lockedEmployee->id)
-                ->where(function ($query): void {
-                    $query->whereIn('initiation_state', [
-                        CallInitiationState::Claiming->value,
-                        CallInitiationState::Ambiguous->value,
-                    ])->orWhere(function ($q): void {
-                        $q->whereNotNull('dial_started_at')
-                            ->whereNull('b_leg_reconciled_at');
-                    });
-                })
-                ->lockForUpdate()
-                ->exists();
-
-            if ($hasUnresolvedTelephonyCall) {
+            if ($this->occupancy->hasUnresolvedTelephonyState($lockedEmployee->id)) {
                 throw new EmployeeBusy('Previous call outcome is still awaiting telephony reconciliation.');
             }
 

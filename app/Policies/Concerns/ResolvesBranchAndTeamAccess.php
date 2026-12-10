@@ -7,10 +7,14 @@ use App\Models\User;
 
 trait ResolvesBranchAndTeamAccess
 {
-    protected function hasValidBranchAccess(User $user, int $recordBranchId): bool
+    protected function hasValidBranchAccess(User $user, ?int $recordBranchId): bool
     {
         if ($user->role === Role::SuperAdmin) {
             return true;
+        }
+
+        if ($recordBranchId === null) {
+            return false;
         }
 
         return $user->branch_id !== null && $user->branch_id === $recordBranchId;
@@ -18,7 +22,7 @@ trait ResolvesBranchAndTeamAccess
 
     protected function canAccessOwnedRecord(
         User $user,
-        int $recordBranchId,
+        ?int $recordBranchId,
         ?int $ownerId,
         ?int $ownerTeamId,
     ): bool {

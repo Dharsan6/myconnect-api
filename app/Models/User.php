@@ -31,6 +31,11 @@ class User extends Authenticatable
         'extension',
         'registered_phone',
         'availability',
+        'is_active',
+    ];
+
+    protected $attributes = [
+        'is_active' => true,
     ];
 
     /**
@@ -51,6 +56,7 @@ class User extends Authenticatable
             'password' => 'hashed',
             'role' => Role::class,
             'availability' => Availability::class,
+            'is_active' => 'boolean',
         ];
     }
 
