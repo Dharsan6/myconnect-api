@@ -8,5 +8,6 @@ Route::prefix('internal/web')
     ->middleware([EnsureWebDemoEnabled::class, 'auth:sanctum'])
     ->group(function (): void {
         Route::post('/calls', [WebDemoCallController::class, 'store'])
+            ->middleware('throttle:calls')
             ->name('internal.web.calls.store');
     });

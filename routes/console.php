@@ -12,3 +12,8 @@ Schedule::command('notifications:send-reminders')
     ->everyMinute()
     ->withoutOverlapping()
     ->runInBackground();
+
+Schedule::command('webhooks:recover-orphaned')
+    ->everyMinute()
+    ->withoutOverlapping()
+    ->runInBackground();

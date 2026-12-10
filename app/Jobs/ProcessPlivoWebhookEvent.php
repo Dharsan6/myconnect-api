@@ -6,6 +6,7 @@ use App\Models\WebhookEvent;
 use App\Services\Telephony\ProcessPlivoCallWebhook;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -36,5 +37,11 @@ class ProcessPlivoWebhookEvent implements ShouldQueue
                 'last_dispatched_at' => null,
                 'last_error' => substr($exception->getMessage(), 0, 250),
             ]);
+
+        Log::error('ProcessPlivoWebhookEvent job failed', [
+            'job' => 'ProcessPlivoWebhookEvent',
+            'webhook_event_id' => $this->webhookEventId,
+            'error_class' => $exception::class,
+        ]);
     }
 }

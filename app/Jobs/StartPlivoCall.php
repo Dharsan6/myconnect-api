@@ -14,6 +14,8 @@ use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Dispatches outbound call initiation to Plivo without holding database locks during HTTP I/O.
@@ -199,5 +201,14 @@ class StartPlivoCall implements ShouldQueue
         if ($updatedCall !== null) {
             CallUpdated::dispatch($updatedCall);
         }
+    }
+
+    public function failed(Throwable $exception): void
+    {
+        Log::error('StartPlivoCall job failed', [
+            'job' => 'StartPlivoCall',
+            'call_id' => $this->callId,
+            'error_class' => $exception::class,
+        ]);
     }
 }

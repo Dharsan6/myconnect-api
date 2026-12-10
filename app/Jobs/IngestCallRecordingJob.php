@@ -9,6 +9,7 @@ use App\Services\Recordings\IngestCallRecording;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Contracts\Queue\ShouldQueueAfterCommit;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -48,5 +49,11 @@ class IngestCallRecordingJob implements ShouldQueue, ShouldQueueAfterCommit
                     'failure_reason' => substr($exception->getMessage(), 0, 250),
                 ]);
         });
+
+        Log::error('IngestCallRecordingJob failed permanently', [
+            'job' => 'IngestCallRecordingJob',
+            'recording_id' => $this->recordingId,
+            'error_class' => $exception::class,
+        ]);
     }
 }

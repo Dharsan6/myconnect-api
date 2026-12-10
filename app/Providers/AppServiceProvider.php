@@ -70,5 +70,13 @@ class AppServiceProvider extends ServiceProvider
 
             return Limit::perMinute(5)->by($identifier.'|'.$request->ip());
         });
+
+        RateLimiter::for('calls', function (Request $request): Limit {
+            $key = $request->user() !== null
+                ? 'user:'.$request->user()->id
+                : 'ip:'.$request->ip();
+
+            return Limit::perMinute(10)->by($key);
+        });
     }
 }

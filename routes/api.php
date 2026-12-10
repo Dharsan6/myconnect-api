@@ -47,7 +47,8 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/follow-ups', [FollowUpController::class, 'index']);
         Route::patch('/follow-ups/{followUp}', [FollowUpController::class, 'update'])->whereNumber('followUp');
 
-        Route::post('/calls', [CallController::class, 'store']);
+        Route::post('/calls', [CallController::class, 'store'])
+            ->middleware('throttle:calls');
         Route::get('/calls', [CallController::class, 'index']);
         Route::get('/calls/{call}', [CallController::class, 'show'])->whereNumber('call');
         Route::put('/calls/{call}/disposition', [CallController::class, 'saveDisposition'])->whereNumber('call');

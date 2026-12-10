@@ -156,4 +156,15 @@ class SendPushNotificationJob implements ShouldQueue, ShouldQueueAfterCommit
             };
         });
     }
+
+    public function failed(Throwable $exception): void
+    {
+        Log::error('SendPushNotificationJob permanently failed', [
+            'job' => 'SendPushNotificationJob',
+            'user_id' => $this->userId,
+            'notification_type' => $this->notificationType,
+            'record_id' => $this->recordId,
+            'error_class' => $exception::class,
+        ]);
+    }
 }

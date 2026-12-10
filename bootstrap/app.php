@@ -1,6 +1,7 @@
 <?php
 
 use App\Exceptions\ApiExceptionRenderer;
+use App\Http\Middleware\AssignRequestContext;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -31,6 +32,8 @@ return Application::configure(basePath: dirname(__DIR__))
         if ($trustedProxies !== null) {
             $middleware->trustProxies(at: $trustedProxies);
         }
+
+        $middleware->append(AssignRequestContext::class);
 
         $middleware->redirectGuestsTo(fn (Request $request) => $request->is('api/*', 'internal/*', 'broadcasting/*') ? null : '/');
     })
