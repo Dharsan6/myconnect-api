@@ -12,11 +12,15 @@ use App\Models\Scopes\BranchScope;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Atomically claims and dispatches scheduled push reminders:
  * 1. Assigned follow-ups due within the next 5 minutes (at most once per task).
  * 2. Pending call dispositions older than 15 minutes (hourly, maximum 3 per call, stopped when saved).
+ *
+ * Includes compensating state rollback if post-commit queue dispatch fails so reminders are never lost.
  */
 class SendScheduledPushReminders
 {
@@ -97,8 +101,22 @@ class SendScheduledPushReminders
             });
 
             if ($claimed !== null) {
-                DB::afterCommit(static fn () => FollowUpDue::dispatch($claimed));
-                $dispatched++;
+                try {
+                    DB::afterCommit(static fn () => FollowUpDue::dispatch($claimed));
+                    $dispatched++;
+                } catch (Throwable $e) {
+                    BranchScope::withoutBranchScope(static function () use ($claimed, $nowUtc): void {
+                        FollowUp::query()
+                            ->whereKey($claimed->id)
+                            ->where('due_reminder_sent_at', $nowUtc)
+                            ->update(['due_reminder_sent_at' => null]);
+                    });
+
+                    Log::warning('Restored due_reminder_sent_at after follow-up queue dispatch failure.', [
+                        'follow_up_id' => $claimed->id,
+                        'error_class' => $e::class,
+                    ]);
+                }
             }
         }
 
@@ -129,8 +147,9 @@ class SendScheduledPushReminders
         $dispatched = 0;
 
         foreach ($candidateIds as $callId) {
-            $claimed = BranchScope::withoutBranchScope(function () use ($callId, $ageCutoff, $hourlyCutoff, $nowUtc): ?Call {
-                return DB::transaction(function () use ($callId, $ageCutoff, $hourlyCutoff, $nowUtc): ?Call {
+            /** @var array{call: Call, prev_count: int, prev_last_at: mixed, prev_pushed_at: mixed}|null $claimed */
+            $claimed = BranchScope::withoutBranchScope(function () use ($callId, $ageCutoff, $hourlyCutoff, $nowUtc): ?array {
+                return DB::transaction(function () use ($callId, $ageCutoff, $hourlyCutoff, $nowUtc): ?array {
                     /** @var Call|null $call */
                     $call = Call::query()
                         ->whereKey($callId)
@@ -165,24 +184,49 @@ class SendScheduledPushReminders
                         return null;
                     }
 
+                    $snapshot = [
+                        'prev_count' => (int) $call->pending_reminder_count,
+                        'prev_last_at' => $call->last_pending_reminder_at,
+                        'prev_pushed_at' => $call->pending_outcome_pushed_at,
+                    ];
+
                     $call->forceFill([
                         'pending_reminder_count' => $call->pending_reminder_count + 1,
                         'last_pending_reminder_at' => $nowUtc,
                         'pending_outcome_pushed_at' => $call->pending_outcome_pushed_at ?? $nowUtc,
                     ])->save();
 
-                    return $call->fresh();
+                    return array_merge($snapshot, ['call' => $call->fresh()]);
                 }, attempts: 3);
             });
 
             if ($claimed !== null) {
-                $userId = (int) $claimed->employee_id;
-                $recordId = (string) $claimed->id;
+                $callModel = $claimed['call'];
+                $userId = (int) $callModel->employee_id;
+                $recordId = (string) $callModel->id;
 
-                DB::afterCommit(static function () use ($userId, $recordId): void {
-                    SendPushNotificationJob::dispatch($userId, PushNotificationType::PendingOutcome->value, $recordId);
-                });
-                $dispatched++;
+                try {
+                    DB::afterCommit(static function () use ($userId, $recordId): void {
+                        SendPushNotificationJob::dispatch($userId, PushNotificationType::PendingOutcome->value, $recordId);
+                    });
+                    $dispatched++;
+                } catch (Throwable $e) {
+                    BranchScope::withoutBranchScope(static function () use ($claimed, $callModel, $nowUtc): void {
+                        Call::query()
+                            ->whereKey($callModel->id)
+                            ->where('last_pending_reminder_at', $nowUtc)
+                            ->update([
+                                'pending_reminder_count' => $claimed['prev_count'],
+                                'last_pending_reminder_at' => $claimed['prev_last_at'],
+                                'pending_outcome_pushed_at' => $claimed['prev_pushed_at'],
+                            ]);
+                    });
+
+                    Log::warning('Restored pending_reminder_count after queue dispatch failure.', [
+                        'call_id' => $callModel->id,
+                        'error_class' => $e::class,
+                    ]);
+                }
             }
         }
 

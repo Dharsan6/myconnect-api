@@ -2,20 +2,47 @@
 
 namespace App\Events;
 
+use App\Events\Concerns\BroadcastsToEmployeeChannel;
 use App\Models\Lead;
+use Illuminate\Broadcasting\InteractsWithSockets;
+use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
 /**
  * Domain event emitted when a lead is assigned or reassigned to an employee.
- * B9 triggers `lead_assigned` push notifications; B10 wires Reverb `lead.assigned`.
  */
-class LeadAssigned
+class LeadAssigned implements ShouldBroadcast
 {
-    use Dispatchable, SerializesModels;
+    use BroadcastsToEmployeeChannel, Dispatchable, InteractsWithSockets, SerializesModels;
 
     public function __construct(
         public readonly Lead $lead,
         public readonly int $assignedToUserId,
     ) {}
+
+    public function broadcastAs(): string
+    {
+        return 'lead.assigned';
+    }
+
+    public function broadcastOn(): array
+    {
+        return $this->employeePrivateChannels($this->assignedToUserId);
+    }
+
+    public function broadcastWhen(): bool
+    {
+        return $this->isBroadcastingEnabled()
+            && $this->assignedToUserId > 0
+            && $this->lead->assigned_to === $this->assignedToUserId;
+    }
+
+    /**
+     * @return array{id: string}
+     */
+    public function broadcastWith(): array
+    {
+        return $this->idOnlyPayload($this->lead->id);
+    }
 }

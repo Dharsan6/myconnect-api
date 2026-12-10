@@ -8,6 +8,7 @@ use App\Enums\FollowUpStatus;
 use App\Enums\InteractionType;
 use App\Enums\LeadStatus;
 use App\Events\CallUpdated;
+use App\Events\FollowUpChanged;
 use App\Models\Call;
 use App\Models\FollowUp;
 use App\Models\Interaction;
@@ -38,7 +39,8 @@ class SaveCallDisposition
     ): Call {
         Gate::forUser($actor)->authorize('submitDisposition', $call);
 
-        $updated = DB::transaction(function () use ($call, $actor, $disposition, $notes, $callbackAt): Call {
+        /** @var array{call: Call, follow_up: FollowUp|null} $result */
+        $result = DB::transaction(function () use ($call, $actor, $disposition, $notes, $callbackAt): array {
             // 1. Lock employee row first (matches StartOutboundCall lock ordering)
             /** @var User $lockedEmployee */
             $lockedEmployee = User::query()
@@ -115,8 +117,9 @@ class SaveCallDisposition
             ]);
 
             // 6. Create callback follow-up if requested (enforces unique source_call_id)
+            $createdFollowUp = null;
             if ($disposition === Disposition::CallbackRequested && $callbackAtUtc !== null) {
-                FollowUp::query()->create([
+                $createdFollowUp = FollowUp::query()->create([
                     'branch_id' => $lockedCall->branch_id,
                     'assigned_to' => $lockedEmployee->id,
                     'queue' => null,
@@ -154,12 +157,19 @@ class SaveCallDisposition
                 }
             }
 
-            return $lockedCall->fresh(['customer:id,branch_id,name,phone']);
+            return [
+                'call' => $lockedCall->fresh(['customer:id,branch_id,name,phone']),
+                'follow_up' => $createdFollowUp?->fresh(),
+            ];
         });
 
-        CallUpdated::dispatch($updated);
+        CallUpdated::dispatch($result['call']);
 
-        return $updated;
+        if ($result['follow_up'] !== null) {
+            FollowUpChanged::dispatch($result['follow_up'], 'created');
+        }
+
+        return $result['call'];
     }
 
     private function mapLeadStatus(Disposition $disposition): LeadStatus

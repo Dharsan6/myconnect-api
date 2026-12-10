@@ -1,0 +1,53 @@
+# Production Nginx reverse-proxy template for MY CONNECT REST API + WSS WebSockets (B13 deployment reference).
+# Terminate TLS 1.2/1.3 at the edge (or ALB + Nginx) and keep REVERB_APP_SECRET private in .env.
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name api.myconnect.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/api.myconnect.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/api.myconnect.example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    root /var/www/html/public;
+    index index.php;
+    client_max_body_size 40M;
+
+    # Reverb WebSocket handshake & Pusher HTTP API (/app/{key} and /apps/{id}/...)
+    location ~ ^/apps? {
+        proxy_pass http://reverb:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Scheme $scheme;
+        proxy_set_header SERVER_PORT $server_port;
+        proxy_set_header REMOTE_ADDR $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+        proxy_connect_timeout 10s;
+    }
+
+    # Block internal demonstration routes at edge in production even if misconfigured
+    location ^~ /internal/ {
+        return 404;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    location ~ \.php$ {
+        fastcgi_pass app:9000;
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+        include fastcgi_params;
+        fastcgi_hide_header X-Powered-By;
+    }
+}

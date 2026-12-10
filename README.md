@@ -582,3 +582,17 @@ See [docs/integrations-setup.md](docs/integrations-setup.md) for full details an
   ./scripts/setup-firebase.sh --demo-fake
   ```
   See [docs/firebase-b9-setup.md](docs/firebase-b9-setup.md) for Firebase installation, live acceptance steps, scheduler cron notes, and Member A Android integration.
+
+---
+
+## Laravel Reverb & Real-Time WebSockets (B10)
+
+- **Channel & Auth**: Private per-employee channel `private-employee.{id}` authorized via `POST /broadcasting/auth` (`auth:sanctum`) enforcing strict own-ID matching across all roles.
+- **Five Broadcast Events** (queued post-commit on Redis, identifier-only `{"id": "<id>"}` payloads): `call.updated`, `call.disposition_required`, `follow_up.changed`, `lead.assigned`, `inbound.alert`.
+- **Verification & Real WebSocket Demo**:
+  ```bash
+  ./scripts/setup-reverb.sh --check
+  ./scripts/setup-reverb.sh --preflight
+  ./scripts/setup-reverb.sh --demo
+  ```
+  See [docs/reverb-b10-setup.md](docs/reverb-b10-setup.md) and [docker/nginx/production-wss.conf.example](docker/nginx/production-wss.conf.example) for Android mobile integration, reconnection sync, and production WSS proxy settings.

@@ -38,14 +38,33 @@ class FakePushNotifier implements PushNotifier
         $this->transientTokens[$token] = true;
     }
 
-    public function sendToUser(User $user, PushNotificationType|string $type, string|int $id): PushDeliveryResult
+    public function clearTransientFailure(string $token): void
     {
+        unset($this->transientTokens[$token]);
+    }
+
+    /**
+     * @param  list<string>|null  $onlyTokens
+     */
+    public function sendToUser(
+        User $user,
+        PushNotificationType|string $type,
+        string|int $id,
+        ?array $onlyTokens = null,
+    ): PushDeliveryResult {
         $notificationType = $type instanceof PushNotificationType
             ? $type
             : PushNotificationType::from($type);
 
-        $tokens = $user->deviceTokens()
-            ->where('user_id', $user->id)
+        $query = $user->deviceTokens()->where('user_id', $user->id);
+        if ($onlyTokens !== null) {
+            if ($onlyTokens === []) {
+                return new PushDeliveryResult(simulated: true, skipped: true);
+            }
+            $query->whereIn('fcm_token', $onlyTokens);
+        }
+
+        $tokens = $query
             ->pluck('fcm_token')
             ->filter(static fn ($token): bool => is_string($token) && $token !== '')
             ->values()
@@ -97,7 +116,10 @@ class FakePushNotifier implements PushNotifier
         }
 
         if ($transientCount > 0) {
-            throw new TransientPushException("Simulated transient FCM failure for user {$user->id}.");
+            throw new TransientPushException(
+                message: "Simulated transient FCM failure for user {$user->id}.",
+                succeededTokens: $delivered,
+            );
         }
 
         return new PushDeliveryResult(
@@ -106,6 +128,7 @@ class FakePushNotifier implements PushNotifier
             transientFailureCount: 0,
             simulated: true,
             skipped: false,
+            succeededTokens: $delivered,
         );
     }
 }

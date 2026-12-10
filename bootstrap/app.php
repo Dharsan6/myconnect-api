@@ -12,12 +12,15 @@ return Application::configure(basePath: dirname(__DIR__))
         web: __DIR__.'/../routes/web.php',
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
-        channels: __DIR__.'/../routes/channels.php',
         health: '/up',
         then: function (): void {
             Route::middleware([])->group(base_path('routes/webhooks.php'));
             Route::middleware('api')->group(base_path('routes/internal.php'));
         },
+    )
+    ->withBroadcasting(
+        __DIR__.'/../routes/channels.php',
+        ['middleware' => ['auth:sanctum']],
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $trustedProxiesEnv = env('APP_TRUSTED_PROXIES');
@@ -29,15 +32,15 @@ return Application::configure(basePath: dirname(__DIR__))
             $middleware->trustProxies(at: $trustedProxies);
         }
 
-        $middleware->redirectGuestsTo(fn (Request $request) => $request->is('api/*', 'internal/*') ? null : '/');
+        $middleware->redirectGuestsTo(fn (Request $request) => $request->is('api/*', 'internal/*', 'broadcasting/*') ? null : '/');
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('api/*', 'internal/*') || $request->expectsJson(),
+            fn (Request $request) => $request->is('api/*', 'internal/*', 'broadcasting/*') || $request->expectsJson(),
         );
 
         $exceptions->render(function (Throwable $exception, Request $request) {
-            if ($request->is('api/*', 'internal/*') || $request->expectsJson()) {
+            if ($request->is('api/*', 'internal/*', 'broadcasting/*') || $request->expectsJson()) {
                 return ApiExceptionRenderer::render($exception);
             }
 

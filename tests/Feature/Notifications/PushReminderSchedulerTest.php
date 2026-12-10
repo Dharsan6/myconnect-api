@@ -164,3 +164,39 @@ it('sends hourly pending-outcome reminders older than 15 minutes up to max 3 and
     // Command executes cleanly
     $this->artisan('notifications:send-reminders')->assertExitCode(0);
 });
+
+it('restores reminder tracking fields when queue dispatch fails after commit so reminders are never permanently lost', function () {
+    $now = CarbonImmutable::parse('2026-12-10T10:00:00Z');
+    CarbonImmutable::setTestNow($now);
+
+    $branch = Branch::factory()->create();
+    $emp = User::factory()->employee()->create(['branch_id' => $branch->id]);
+
+    $followUp = FollowUp::factory()->create([
+        'branch_id' => $branch->id,
+        'assigned_to' => $emp->id,
+        'queue' => null,
+        'status' => FollowUpStatus::Scheduled,
+        'due_at' => $now->addMinutes(2),
+    ]);
+
+    $call = Call::factory()->create([
+        'branch_id' => $branch->id,
+        'employee_id' => $emp->id,
+        'direction' => CallDirection::Outbound,
+        'status' => CallStatus::Ended,
+        'ended_at' => $now->subMinutes(20),
+        'disposition_required' => true,
+        'disposition_saved_at' => null,
+    ]);
+
+    // Simulate queue/dispatch failure on afterCommit
+    Illuminate\Support\Facades\Event::listen(App\Events\FollowUpDue::class, function (): void {
+        throw new RuntimeException('Redis unavailable during dispatch');
+    });
+
+    app(SendScheduledPushReminders::class)->execute($now);
+
+    expect($followUp->fresh()->due_reminder_sent_at)->toBeNull()
+        ->and($call->fresh()->pending_reminder_count)->toBe(1); // call push uses Queue facade cleanly
+});

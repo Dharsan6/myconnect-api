@@ -12,15 +12,24 @@ use Illuminate\Support\Facades\Log;
  */
 class NullPushNotifier implements PushNotifier
 {
-    public function sendToUser(User $user, PushNotificationType|string $type, string|int $id): PushDeliveryResult
-    {
+    /**
+     * @param  list<string>|null  $onlyTokens
+     */
+    public function sendToUser(
+        User $user,
+        PushNotificationType|string $type,
+        string|int $id,
+        ?array $onlyTokens = null,
+    ): PushDeliveryResult {
         $notificationType = $type instanceof PushNotificationType
             ? $type
             : PushNotificationType::from($type);
 
-        $deviceCount = $user->deviceTokens()
-            ->where('user_id', $user->id)
-            ->count();
+        $query = $user->deviceTokens()->where('user_id', $user->id);
+        if ($onlyTokens !== null) {
+            $query->whereIn('fcm_token', $onlyTokens);
+        }
+        $deviceCount = $query->count();
 
         Log::debug('Push notification skipped because FIREBASE_LIVE_ENABLED is false.', [
             'user_id' => $user->id,

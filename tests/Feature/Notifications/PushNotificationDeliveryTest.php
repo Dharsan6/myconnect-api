@@ -6,6 +6,8 @@ use App\Enums\CallDirection;
 use App\Enums\CallInitiationState;
 use App\Enums\CallStatus;
 use App\Enums\DevicePlatform;
+use App\Enums\Disposition;
+use App\Enums\LeadStatus;
 use App\Enums\PushNotificationType;
 use App\Events\FollowUpDue;
 use App\Events\LeadAssigned;
@@ -19,7 +21,9 @@ use App\Models\FollowUp;
 use App\Models\Lead;
 use App\Models\Scopes\BranchScope;
 use App\Models\User;
+use App\Services\AssignFollowUp;
 use App\Services\AssignLead;
+use App\Services\SaveCallDisposition;
 use App\Services\Push\FakePushNotifier;
 use App\Services\Push\FirebasePushNotifier;
 use App\Services\Push\NullPushNotifier;
@@ -390,4 +394,70 @@ it('retries temporary push delivery failures cleanly without rolling back CRM st
     // Valid token remains preserved
     expect(DeviceToken::query()->where('fcm_token', 'flaky-token')->exists())->toBeTrue()
         ->and($lead->fresh()->assigned_to)->toBe($emp->id);
+});
+
+it('does not resend notifications to devices that already succeeded during partial delivery retries', function () {
+    $branch = Branch::factory()->create();
+    $emp = User::factory()->employee()->create(['branch_id' => $branch->id]);
+    $lead = Lead::factory()->create(['branch_id' => $branch->id, 'assigned_to' => $emp->id]);
+
+    DeviceToken::factory()->create(['user_id' => $emp->id, 'fcm_token' => 'device-ok', 'platform' => DevicePlatform::Android]);
+    DeviceToken::factory()->create(['user_id' => $emp->id, 'fcm_token' => 'device-flaky', 'platform' => DevicePlatform::Ios]);
+
+    $fake = new FakePushNotifier;
+    $fake->markTransientFailure('device-flaky');
+
+    $job = new SendPushNotificationJob($emp->id, PushNotificationType::LeadAssigned->value, (string) $lead->id);
+
+    // Attempt 1 delivers to device-ok and fails temporarily on device-flaky
+    expect(fn () => $job->handle($fake))->toThrow(TransientPushException::class);
+    expect($fake->sent)->toHaveCount(1)
+        ->and($fake->sent[0]['tokens'])->toBe(['device-ok']);
+
+    // Simulate transient recovery on Attempt 2 with same job deliveryId -> ONLY device-flaky receives push!
+    $fake->clearTransientFailure('device-flaky');
+    $retryJob = new SendPushNotificationJob($emp->id, PushNotificationType::LeadAssigned->value, (string) $lead->id, $job->deliveryId);
+    $retryJob->handle($fake);
+
+    expect($fake->sent)->toHaveCount(2)
+        ->and($fake->sent[1]['tokens'])->toBe(['device-flaky']);
+});
+
+it('notifies newly created and reassigned assigned follow-ups immediately', function () {
+    $fake = new FakePushNotifier;
+    app()->instance(PushNotifier::class, $fake);
+
+    $branch = Branch::factory()->create();
+    $admin = User::factory()->branchAdmin()->create(['branch_id' => $branch->id]);
+    $empA = User::factory()->employee()->create(['branch_id' => $branch->id]);
+    $empB = User::factory()->employee()->create(['branch_id' => $branch->id]);
+    DeviceToken::factory()->create(['user_id' => $empA->id, 'fcm_token' => 'tok-a']);
+    DeviceToken::factory()->create(['user_id' => $empB->id, 'fcm_token' => 'tok-b']);
+
+    $call = Call::factory()->create([
+        'branch_id' => $branch->id,
+        'employee_id' => $empA->id,
+        'direction' => CallDirection::Outbound,
+        'status' => CallStatus::Ended,
+        'disposition_required' => true,
+        'disposition_saved_at' => null,
+    ]);
+
+    app(SaveCallDisposition::class)->execute(
+        $call,
+        $empA,
+        Disposition::CallbackRequested,
+        'Schedule callback',
+        CarbonImmutable::now('UTC')->addDay()->toIso8601String(),
+    );
+
+    $followUp = FollowUp::withoutGlobalScopes()->where('source_call_id', $call->id)->firstOrFail();
+
+    app(AssignFollowUp::class)->execute($followUp, $empB, $admin);
+
+    expect($fake->sent)->toHaveCount(2)
+        ->and($fake->sent[0]['user_id'])->toBe($empA->id)
+        ->and($fake->sent[0]['payload'])->toBe(['type' => 'follow_up_due', 'id' => (string) $followUp->id])
+        ->and($fake->sent[1]['user_id'])->toBe($empB->id)
+        ->and($fake->sent[1]['payload'])->toBe(['type' => 'follow_up_due', 'id' => (string) $followUp->id]);
 });

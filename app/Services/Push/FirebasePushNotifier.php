@@ -27,14 +27,28 @@ class FirebasePushNotifier implements PushNotifier
         private readonly ?Messaging $messaging = null,
     ) {}
 
-    public function sendToUser(User $user, PushNotificationType|string $type, string|int $id): PushDeliveryResult
-    {
+    /**
+     * @param  list<string>|null  $onlyTokens
+     */
+    public function sendToUser(
+        User $user,
+        PushNotificationType|string $type,
+        string|int $id,
+        ?array $onlyTokens = null,
+    ): PushDeliveryResult {
         $notificationType = $type instanceof PushNotificationType
             ? $type
             : PushNotificationType::from($type);
 
-        $tokens = $user->deviceTokens()
-            ->where('user_id', $user->id)
+        $query = $user->deviceTokens()->where('user_id', $user->id);
+        if ($onlyTokens !== null) {
+            if ($onlyTokens === []) {
+                return new PushDeliveryResult(skipped: true);
+            }
+            $query->whereIn('fcm_token', $onlyTokens);
+        }
+
+        $tokens = $query
             ->pluck('fcm_token')
             ->filter(static fn ($token): bool => is_string($token) && trim($token) !== '')
             ->values()
@@ -94,11 +108,13 @@ class FirebasePushNotifier implements PushNotifier
                 ->delete();
         }
 
-        $deliveredCount = count($report->validTokens());
+        $succeededTokens = array_values($report->validTokens());
+        $deliveredCount = count($succeededTokens);
 
         if ($transientCount > 0) {
             throw new TransientPushException(
-                "Temporary FCM delivery failure for {$transientCount} device(s) belonging to user {$user->id}."
+                message: "Temporary FCM delivery failure for {$transientCount} device(s) belonging to user {$user->id}.",
+                succeededTokens: $succeededTokens,
             );
         }
 
@@ -108,6 +124,7 @@ class FirebasePushNotifier implements PushNotifier
             transientFailureCount: 0,
             simulated: false,
             skipped: false,
+            succeededTokens: $succeededTokens,
         );
     }
 

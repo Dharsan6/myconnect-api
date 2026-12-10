@@ -8,5 +8,13 @@ use App\Services\Push\PushDeliveryResult;
 
 interface PushNotifier
 {
-    public function sendToUser(User $user, PushNotificationType|string $type, string|int $id): PushDeliveryResult;
+    /**
+     * @param  list<string>|null  $onlyTokens
+     */
+    public function sendToUser(
+        User $user,
+        PushNotificationType|string $type,
+        string|int $id,
+        ?array $onlyTokens = null,
+    ): PushDeliveryResult;
 }

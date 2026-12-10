@@ -43,7 +43,10 @@ run_check() {
   log_info "=== [4/5] Checking Plivo configuration readiness (PLIVO_LIVE_ENABLED=false safe) ==="
   docker_compose_app_php scripts/configure-plivo-voice-app.php --check-local-config || true
 
-  log_info "=== [5/5] Checking upcoming B9 (Firebase) & B11 (AWS S3) readiness (no provisioning) ==="
+  log_info "=== [5/6] Checking Laravel Reverb WebSocket readiness ==="
+  "${SCRIPT_DIR}/setup-reverb.sh" --check || true
+
+  log_info "=== [6/6] Checking upcoming B11 (AWS S3) & B9 Firebase readiness ==="
   "${SCRIPT_DIR}/setup-firebase.sh" --check || true
   "${SCRIPT_DIR}/setup-aws.sh" --check || true
 
@@ -51,11 +54,12 @@ run_check() {
 }
 
 run_preflight() {
-  log_info "Running Outbound (B6/B7), Inbound (B8) & Firebase Push (B9) offline preflight checks (zero real calls/pushes)..."
+  log_info "Running Outbound (B6/B7), Inbound (B8), Firebase Push (B9) & Reverb WebSocket (B10) offline preflight checks..."
   "${SCRIPT_DIR}/test-plivo-outbound-acceptance.sh" --preflight
   "${SCRIPT_DIR}/test-plivo-inbound-acceptance.sh" --preflight
   "${SCRIPT_DIR}/setup-firebase.sh" --preflight
-  log_ok "All offline telephony & push preflight checks passed."
+  "${SCRIPT_DIR}/setup-reverb.sh" --preflight
+  log_ok "All offline telephony, push & realtime preflight checks passed."
 }
 
 run_b7_demo() {
@@ -111,6 +115,9 @@ main() {
     --b7-demo)
       run_b7_demo
       ;;
+    --reverb-demo)
+      "${SCRIPT_DIR}/setup-reverb.sh" --demo
+      ;;
     --preflight)
       run_preflight
       ;;
@@ -118,6 +125,7 @@ main() {
       run_check
       run_b7_demo
       run_preflight
+      "${SCRIPT_DIR}/setup-reverb.sh" --demo
       ;;
     --interactive)
       run_interactive

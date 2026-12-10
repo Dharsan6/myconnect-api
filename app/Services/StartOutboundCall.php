@@ -7,6 +7,7 @@ use App\Enums\CallDirection;
 use App\Enums\CallInitiationState;
 use App\Enums\CallStatus;
 use App\Enums\Role;
+use App\Events\CallUpdated;
 use App\Exceptions\DispositionRequired;
 use App\Exceptions\EmployeeBusy;
 use App\Jobs\StartPlivoCall;
@@ -140,9 +141,10 @@ class StartOutboundCall
             ];
         });
 
-        // Dispatch queued telephony initiation strictly after commit and only for new reservations
+        // Dispatch queued telephony initiation and realtime update strictly after commit for new reservations
         if ($result['created']) {
             StartPlivoCall::dispatch($result['call']->id);
+            CallUpdated::dispatch($result['call']);
         }
 
         return $result;

@@ -16,12 +16,15 @@ use App\Models\User;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Contracts\Queue\ShouldQueueAfterCommit;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
  * Delivers high-priority data-only FCM notifications asynchronously on Redis queue workers.
- * Never holds database locks across external Firebase network requests.
+ * Never holds database locks across external Firebase network requests and deduplicates
+ * already-succeeded device tokens during partial-failure retries.
  */
 class SendPushNotificationJob implements ShouldQueue, ShouldQueueAfterCommit
 {
@@ -34,11 +37,16 @@ class SendPushNotificationJob implements ShouldQueue, ShouldQueueAfterCommit
      */
     public array $backoff = [10, 60];
 
+    public string $deliveryId;
+
     public function __construct(
         public readonly int $userId,
         public readonly string $notificationType,
         public readonly string $recordId,
-    ) {}
+        ?string $deliveryId = null,
+    ) {
+        $this->deliveryId = $deliveryId ?? (string) Str::uuid();
+    }
 
     public function handle(PushNotifier $notifier): void
     {
@@ -53,19 +61,56 @@ class SendPushNotificationJob implements ShouldQueue, ShouldQueueAfterCommit
             return;
         }
 
+        $cacheKey = 'push:delivered:'.$this->deliveryId;
+        /** @var list<string> $alreadyDeliveredHashes */
+        $alreadyDeliveredHashes = Cache::get($cacheKey, []);
+
+        $onlyTokens = null;
+        if ($alreadyDeliveredHashes !== []) {
+            $currentTokens = $user->deviceTokens()
+                ->where('user_id', $user->id)
+                ->pluck('fcm_token')
+                ->filter(static fn ($token): bool => is_string($token) && trim($token) !== '')
+                ->values()
+                ->all();
+
+            $onlyTokens = array_values(array_filter(
+                $currentTokens,
+                static fn (string $token): bool => ! in_array(hash('sha256', $token), $alreadyDeliveredHashes, true),
+            ));
+
+            if ($onlyTokens === []) {
+                Cache::forget($cacheKey);
+
+                return;
+            }
+        }
+
         try {
-            $notifier->sendToUser($user, $type, $this->recordId);
+            $notifier->sendToUser($user, $type, $this->recordId, $onlyTokens);
+            Cache::forget($cacheKey);
         } catch (TransientPushException $e) {
+            if ($e->succeededTokens !== []) {
+                $newHashes = array_map(
+                    static fn (string $token): string => hash('sha256', $token),
+                    $e->succeededTokens,
+                );
+                $merged = array_values(array_unique(array_merge($alreadyDeliveredHashes, $newHashes)));
+                Cache::put($cacheKey, $merged, now()->addHours(24));
+            }
+
             if ($this->attempts() < $this->tries) {
                 throw $e;
             }
 
+            Cache::forget($cacheKey);
             Log::warning('FCM temporary delivery retries exhausted.', [
                 'user_id' => $this->userId,
                 'type' => $type->value,
                 'id' => $this->recordId,
             ]);
         } catch (Throwable $e) {
+            Cache::forget($cacheKey);
             Log::warning('FCM permanent notification delivery failure.', [
                 'user_id' => $this->userId,
                 'type' => $type->value,
