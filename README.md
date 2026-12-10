@@ -612,3 +612,17 @@ See [docs/integrations-setup.md](docs/integrations-setup.md) for full details an
   ./scripts/setup-aws.sh --iam-template
   ```
   See [docs/recordings-b11-setup.md](docs/recordings-b11-setup.md) for IAM least-privilege policy setup, presigned URL security, consent checklist, and retention purging (`recordings:purge-expired`).
+
+---
+
+## Demo Tools, AWS Staging Readiness, Hardening & Runbook (B12–B15)
+
+- **B12 Demo Administration Commands**: `demo:create-employee`, `demo:assign-lead`, `demo:reset-calls`, `demo:prepare`.
+- **B13 AWS Deployment Readiness (`ap-south-1`)**: [docker-compose.prod.yml](docker-compose.prod.yml), [docker/nginx/production.conf.template](docker/nginx/production.conf.template), `.env.production.example`, `./scripts/deploy-prod.sh`, `./scripts/backup-db-s3.sh`, `./scripts/setup-tls.sh`, and [docs/aws-b13-deployment.md](docs/aws-b13-deployment.md).
+- **B14 Hardening & Observability**: `POST /calls` rate limit (`10/min`), `X-Request-Id` logging context, scheduled `webhooks:recover-orphaned` + `notifications:send-reminders`, and [SECURITY_CHECKLIST.md](SECURITY_CHECKLIST.md).
+- **B15 Automated Demo, Reset & Mobile Handoff**:
+  ```bash
+  ./scripts/demo-all.sh        # Full 12-stage automated E2E demo (safe cleanup + .env restore)
+  ./scripts/reset-demo.sh      # Reset synthetic demo state in seconds
+  ```
+  See [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md) and [docs/member-a-handoff.md](docs/member-a-handoff.md).
