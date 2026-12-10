@@ -38,8 +38,8 @@ class FollowUpChanged implements ShouldBroadcast
     public function broadcastWhen(): bool
     {
         return $this->isBroadcastingEnabled()
-            && $this->followUp->assigned_to !== null
-            && $this->followUp->queue === null;
+            && $this->followUp->queue === null
+            && $this->isEmployeeActiveForBroadcast($this->followUp->assigned_to);
     }
 
     /**

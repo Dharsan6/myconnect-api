@@ -596,3 +596,19 @@ See [docs/integrations-setup.md](docs/integrations-setup.md) for full details an
   ./scripts/setup-reverb.sh --demo
   ```
   See [docs/reverb-b10-setup.md](docs/reverb-b10-setup.md) and [docker/nginx/production-wss.conf.example](docker/nginx/production-wss.conf.example) for Android mobile integration, reconnection sync, and production WSS proxy settings.
+
+---
+
+## Secure Call Recordings & Private AWS S3 Storage (B11)
+
+- **Consent-Gated Recording**: Disabled by default (`PLIVO_RECORDING_ENABLED=false`, `PLIVO_RECORDING_CONSENT_CONFIRMED=false`). Emits Plivo `<Record>` XML only when both flags are `true`.
+- **Private Storage Key Layout**: `recordings/{branch_id}/{call_id}.{ext}` (or `recordings/unassigned/{call_id}.{ext}` for unmatched inbound calls) on private S3 (`visibility => private`, `ServerSideEncryption => AES256`, SSRF-safe HTTPS download).
+- **Admin-Only Playback Endpoint**: `GET /api/v1/admin/calls/{call}/recording` (`auth:sanctum` + `RecordingPolicy`) issues 5-minute presigned S3 URLs strictly to active `super_admin` or same-branch `branch_admin`. Employee-facing `CallResource` never exposes recording metadata or URLs.
+- **Setup, Preflight & Retention**:
+  ```bash
+  ./scripts/setup-aws.sh --check
+  ./scripts/setup-aws.sh --preflight
+  ./scripts/setup-aws.sh --demo-recording
+  ./scripts/setup-aws.sh --iam-template
+  ```
+  See [docs/recordings-b11-setup.md](docs/recordings-b11-setup.md) for IAM least-privilege policy setup, presigned URL security, consent checklist, and retention purging (`recordings:purge-expired`).

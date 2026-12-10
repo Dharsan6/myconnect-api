@@ -2,8 +2,13 @@
 
 use App\Http\Controllers\Webhooks\PlivoInboundWebhookController;
 use App\Http\Controllers\Webhooks\PlivoOutboundWebhookController;
+use App\Http\Controllers\Webhooks\PlivoRecordingWebhookController;
 use App\Http\Middleware\VerifyPlivoSignature;
 use Illuminate\Support\Facades\Route;
+
+Route::post('/webhooks/plivo/recording', PlivoRecordingWebhookController::class)
+    ->middleware([VerifyPlivoSignature::class])
+    ->name('webhooks.plivo.recording');
 
 Route::prefix('webhooks/plivo/outbound')
     ->middleware([VerifyPlivoSignature::class])

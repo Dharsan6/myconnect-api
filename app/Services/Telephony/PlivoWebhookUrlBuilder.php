@@ -95,6 +95,13 @@ class PlivoWebhookUrlBuilder
         return $this->buildUrl('/webhooks/plivo/inbound/dial-callback', $call->id, $https);
     }
 
+    public function recordingUrl(Call $call, ?bool $requireHttps = null): string
+    {
+        $https = $requireHttps ?? (bool) config('services.plivo.live_enabled', false);
+
+        return $this->buildUrl('/webhooks/plivo/recording', $call->id, $https);
+    }
+
     private function buildUrl(string $path, int $callId, bool $requireHttps): string
     {
         return $this->baseUrl($requireHttps).$path.'?call_id='.$callId;

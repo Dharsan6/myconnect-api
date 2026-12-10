@@ -32,7 +32,8 @@ class InboundCallReceived implements ShouldBroadcast
 
     public function broadcastWhen(): bool
     {
-        return $this->isBroadcastingEnabled() && $this->call->employee_id !== null;
+        return $this->isBroadcastingEnabled()
+            && $this->isEmployeeActiveForBroadcast($this->call->employee_id);
     }
 
     /**

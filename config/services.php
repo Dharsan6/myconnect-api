@@ -49,6 +49,9 @@ return [
         'dial_time_limit' => (int) env('PLIVO_DIAL_TIME_LIMIT', 3600),
         'inbound_ivr_max_retries' => (int) env('PLIVO_INBOUND_IVR_RETRIES', 2),
         'inbound_dial_timeout' => (int) env('PLIVO_INBOUND_DIAL_TIMEOUT', 25),
+        'recording_enabled' => filter_var(env('PLIVO_RECORDING_ENABLED', false), FILTER_VALIDATE_BOOL),
+        'recording_consent_confirmed' => filter_var(env('PLIVO_RECORDING_CONSENT_CONFIRMED', false), FILTER_VALIDATE_BOOL),
+        'recording_format' => strtolower((string) env('PLIVO_RECORDING_FORMAT', 'mp3')) === 'wav' ? 'wav' : 'mp3',
     ],
 
     'firebase' => [

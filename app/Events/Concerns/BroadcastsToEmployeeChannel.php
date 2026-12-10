@@ -2,6 +2,7 @@
 
 namespace App\Events\Concerns;
 
+use App\Models\User;
 use Illuminate\Broadcasting\PrivateChannel;
 
 trait BroadcastsToEmployeeChannel
@@ -20,6 +21,18 @@ trait BroadcastsToEmployeeChannel
     protected function isBroadcastingEnabled(): bool
     {
         return ! in_array(config('broadcasting.default'), ['null', null, ''], true);
+    }
+
+    protected function isEmployeeActiveForBroadcast(?int $employeeId): bool
+    {
+        if ($employeeId === null || $employeeId <= 0) {
+            return false;
+        }
+
+        return User::query()
+            ->whereKey($employeeId)
+            ->where('is_active', true)
+            ->exists();
     }
 
     /**

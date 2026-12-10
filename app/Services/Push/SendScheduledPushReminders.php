@@ -20,11 +20,15 @@ use Throwable;
  * 1. Assigned follow-ups due within the next 5 minutes (at most once per task).
  * 2. Pending call dispositions older than 15 minutes (hourly, maximum 3 per call, stopped when saved).
  *
- * Includes compensating state rollback if post-commit queue dispatch fails so reminders are never lost.
+ * Uses a two-phase lease (`*_claimed_at`) so both caught exceptions and abrupt process crashes
+ * between DB commit and queue dispatch recover automatically after the lease expires (2 minutes)
+ * while still preventing concurrent scheduler duplicates.
  */
 class SendScheduledPushReminders
 {
     private const int MAX_PENDING_OUTCOME_REMINDERS = 3;
+
+    private const int CLAIM_LEASE_SECONDS = 120;
 
     /**
      * @return array{follow_up_reminders: int, pending_outcome_reminders: int}
@@ -46,13 +50,18 @@ class SendScheduledPushReminders
     {
         $windowStart = $nowUtc->subSeconds(59);
         $windowEnd = $nowUtc->addMinutes(5);
+        $leaseCutoff = $nowUtc->subSeconds(self::CLAIM_LEASE_SECONDS);
 
-        $candidateIds = BranchScope::withoutBranchScope(function () use ($windowStart, $windowEnd): array {
+        $candidateIds = BranchScope::withoutBranchScope(function () use ($windowStart, $windowEnd, $leaseCutoff): array {
             return FollowUp::query()
                 ->whereNotNull('assigned_to')
                 ->whereNull('queue')
                 ->where('status', '!=', FollowUpStatus::Completed->value)
                 ->whereNull('due_reminder_sent_at')
+                ->where(function ($query) use ($leaseCutoff): void {
+                    $query->whereNull('due_reminder_claimed_at')
+                        ->orWhere('due_reminder_claimed_at', '<=', $leaseCutoff);
+                })
                 ->where('due_at', '>=', $windowStart)
                 ->where('due_at', '<=', $windowEnd)
                 ->orderBy('id')
@@ -63,8 +72,8 @@ class SendScheduledPushReminders
         $dispatched = 0;
 
         foreach ($candidateIds as $followUpId) {
-            $claimed = BranchScope::withoutBranchScope(function () use ($followUpId, $windowStart, $windowEnd, $nowUtc): ?FollowUp {
-                return DB::transaction(function () use ($followUpId, $windowStart, $windowEnd, $nowUtc): ?FollowUp {
+            $claimed = BranchScope::withoutBranchScope(function () use ($followUpId, $windowStart, $windowEnd, $nowUtc, $leaseCutoff): ?FollowUp {
+                return DB::transaction(function () use ($followUpId, $windowStart, $windowEnd, $nowUtc, $leaseCutoff): ?FollowUp {
                     /** @var FollowUp|null $followUp */
                     $followUp = FollowUp::query()
                         ->whereKey($followUpId)
@@ -77,6 +86,7 @@ class SendScheduledPushReminders
                         || $followUp->queue !== null
                         || $followUp->status === FollowUpStatus::Completed
                         || $followUp->due_reminder_sent_at !== null
+                        || ($followUp->due_reminder_claimed_at !== null && $followUp->due_reminder_claimed_at->gt($leaseCutoff))
                         || $followUp->due_at->lt($windowStart)
                         || $followUp->due_at->gt($windowEnd)
                     ) {
@@ -93,7 +103,7 @@ class SendScheduledPushReminders
                     }
 
                     $followUp->forceFill([
-                        'due_reminder_sent_at' => $nowUtc,
+                        'due_reminder_claimed_at' => $nowUtc,
                     ])->save();
 
                     return $followUp->fresh();
@@ -103,16 +113,27 @@ class SendScheduledPushReminders
             if ($claimed !== null) {
                 try {
                     DB::afterCommit(static fn () => FollowUpDue::dispatch($claimed));
+
+                    BranchScope::withoutBranchScope(static function () use ($claimed, $nowUtc): void {
+                        FollowUp::query()
+                            ->whereKey($claimed->id)
+                            ->where('due_reminder_claimed_at', $nowUtc)
+                            ->update([
+                                'due_reminder_sent_at' => $nowUtc,
+                                'due_reminder_claimed_at' => null,
+                            ]);
+                    });
+
                     $dispatched++;
                 } catch (Throwable $e) {
                     BranchScope::withoutBranchScope(static function () use ($claimed, $nowUtc): void {
                         FollowUp::query()
                             ->whereKey($claimed->id)
-                            ->where('due_reminder_sent_at', $nowUtc)
-                            ->update(['due_reminder_sent_at' => null]);
+                            ->where('due_reminder_claimed_at', $nowUtc)
+                            ->update(['due_reminder_claimed_at' => null]);
                     });
 
-                    Log::warning('Restored due_reminder_sent_at after follow-up queue dispatch failure.', [
+                    Log::warning('Released follow-up reminder lease after queue dispatch failure.', [
                         'follow_up_id' => $claimed->id,
                         'error_class' => $e::class,
                     ]);
@@ -127,8 +148,9 @@ class SendScheduledPushReminders
     {
         $ageCutoff = $nowUtc->subMinutes(15);
         $hourlyCutoff = $nowUtc->subHour();
+        $leaseCutoff = $nowUtc->subSeconds(self::CLAIM_LEASE_SECONDS);
 
-        $candidateIds = BranchScope::withoutBranchScope(function () use ($ageCutoff, $hourlyCutoff): array {
+        $candidateIds = BranchScope::withoutBranchScope(function () use ($ageCutoff, $hourlyCutoff, $leaseCutoff): array {
             return Call::query()
                 ->whereNotNull('employee_id')
                 ->where('disposition_required', true)
@@ -139,6 +161,10 @@ class SendScheduledPushReminders
                     $query->whereNull('last_pending_reminder_at')
                         ->orWhere('last_pending_reminder_at', '<=', $hourlyCutoff);
                 })
+                ->where(function ($query) use ($leaseCutoff): void {
+                    $query->whereNull('pending_reminder_claimed_at')
+                        ->orWhere('pending_reminder_claimed_at', '<=', $leaseCutoff);
+                })
                 ->orderBy('id')
                 ->pluck('id')
                 ->all();
@@ -147,9 +173,9 @@ class SendScheduledPushReminders
         $dispatched = 0;
 
         foreach ($candidateIds as $callId) {
-            /** @var array{call: Call, prev_count: int, prev_last_at: mixed, prev_pushed_at: mixed}|null $claimed */
-            $claimed = BranchScope::withoutBranchScope(function () use ($callId, $ageCutoff, $hourlyCutoff, $nowUtc): ?array {
-                return DB::transaction(function () use ($callId, $ageCutoff, $hourlyCutoff, $nowUtc): ?array {
+            /** @var Call|null $claimed */
+            $claimed = BranchScope::withoutBranchScope(function () use ($callId, $ageCutoff, $hourlyCutoff, $leaseCutoff, $nowUtc): ?Call {
+                return DB::transaction(function () use ($callId, $ageCutoff, $hourlyCutoff, $leaseCutoff, $nowUtc): ?Call {
                     /** @var Call|null $call */
                     $call = Call::query()
                         ->whereKey($callId)
@@ -162,6 +188,7 @@ class SendScheduledPushReminders
                         || ! $call->disposition_required
                         || $call->disposition_saved_at !== null
                         || $call->pending_reminder_count >= self::MAX_PENDING_OUTCOME_REMINDERS
+                        || ($call->pending_reminder_claimed_at !== null && $call->pending_reminder_claimed_at->gt($leaseCutoff))
                     ) {
                         return null;
                     }
@@ -184,46 +211,46 @@ class SendScheduledPushReminders
                         return null;
                     }
 
-                    $snapshot = [
-                        'prev_count' => (int) $call->pending_reminder_count,
-                        'prev_last_at' => $call->last_pending_reminder_at,
-                        'prev_pushed_at' => $call->pending_outcome_pushed_at,
-                    ];
-
                     $call->forceFill([
-                        'pending_reminder_count' => $call->pending_reminder_count + 1,
-                        'last_pending_reminder_at' => $nowUtc,
-                        'pending_outcome_pushed_at' => $call->pending_outcome_pushed_at ?? $nowUtc,
+                        'pending_reminder_claimed_at' => $nowUtc,
                     ])->save();
 
-                    return array_merge($snapshot, ['call' => $call->fresh()]);
+                    return $call->fresh();
                 }, attempts: 3);
             });
 
             if ($claimed !== null) {
-                $callModel = $claimed['call'];
-                $userId = (int) $callModel->employee_id;
-                $recordId = (string) $callModel->id;
+                $userId = (int) $claimed->employee_id;
+                $recordId = (string) $claimed->id;
 
                 try {
                     DB::afterCommit(static function () use ($userId, $recordId): void {
                         SendPushNotificationJob::dispatch($userId, PushNotificationType::PendingOutcome->value, $recordId);
                     });
-                    $dispatched++;
-                } catch (Throwable $e) {
-                    BranchScope::withoutBranchScope(static function () use ($claimed, $callModel, $nowUtc): void {
+
+                    BranchScope::withoutBranchScope(static function () use ($claimed, $nowUtc): void {
                         Call::query()
-                            ->whereKey($callModel->id)
-                            ->where('last_pending_reminder_at', $nowUtc)
+                            ->whereKey($claimed->id)
+                            ->where('pending_reminder_claimed_at', $nowUtc)
                             ->update([
-                                'pending_reminder_count' => $claimed['prev_count'],
-                                'last_pending_reminder_at' => $claimed['prev_last_at'],
-                                'pending_outcome_pushed_at' => $claimed['prev_pushed_at'],
+                                'pending_reminder_count' => $claimed->pending_reminder_count + 1,
+                                'last_pending_reminder_at' => $nowUtc,
+                                'pending_outcome_pushed_at' => $claimed->pending_outcome_pushed_at ?? $nowUtc,
+                                'pending_reminder_claimed_at' => null,
                             ]);
                     });
 
-                    Log::warning('Restored pending_reminder_count after queue dispatch failure.', [
-                        'call_id' => $callModel->id,
+                    $dispatched++;
+                } catch (Throwable $e) {
+                    BranchScope::withoutBranchScope(static function () use ($claimed, $nowUtc): void {
+                        Call::query()
+                            ->whereKey($claimed->id)
+                            ->where('pending_reminder_claimed_at', $nowUtc)
+                            ->update(['pending_reminder_claimed_at' => null]);
+                    });
+
+                    Log::warning('Released pending-outcome reminder lease after queue dispatch failure.', [
+                        'call_id' => $claimed->id,
                         'error_class' => $e::class,
                     ]);
                 }

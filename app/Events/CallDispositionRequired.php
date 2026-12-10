@@ -33,9 +33,9 @@ class CallDispositionRequired implements ShouldBroadcast
     public function broadcastWhen(): bool
     {
         return $this->isBroadcastingEnabled()
-            && $this->call->employee_id !== null
             && $this->call->disposition_required
-            && $this->call->disposition_saved_at === null;
+            && $this->call->disposition_saved_at === null
+            && $this->isEmployeeActiveForBroadcast($this->call->employee_id);
     }
 
     /**

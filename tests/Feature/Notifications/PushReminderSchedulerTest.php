@@ -200,3 +200,58 @@ it('restores reminder tracking fields when queue dispatch fails after commit so 
     expect($followUp->fresh()->due_reminder_sent_at)->toBeNull()
         ->and($call->fresh()->pending_reminder_count)->toBe(1); // call push uses Queue facade cleanly
 });
+
+it('recovers stale 2-phase reminder claims abandoned by a crashed scheduler worker after 120 seconds', function () {
+    $fake = new FakePushNotifier;
+    app()->instance(PushNotifier::class, $fake);
+
+    $now = CarbonImmutable::parse('2026-12-10T10:05:00Z');
+    CarbonImmutable::setTestNow($now);
+
+    $branch = Branch::factory()->create();
+    $emp = User::factory()->employee()->create(['branch_id' => $branch->id]);
+    DeviceToken::factory()->create(['user_id' => $emp->id, 'fcm_token' => 'emp-crash-recover-tok']);
+
+    // Simulate a SIGKILL crash 3 minutes ago after DB claim committed before queue dispatch
+    $staleFollowUp = FollowUp::factory()->create([
+        'branch_id' => $branch->id,
+        'assigned_to' => $emp->id,
+        'queue' => null,
+        'status' => FollowUpStatus::Scheduled,
+        'due_at' => $now->addMinutes(2),
+        'due_reminder_sent_at' => null,
+        'due_reminder_claimed_at' => $now->subMinutes(3),
+    ]);
+
+    $staleCall = Call::factory()->create([
+        'branch_id' => $branch->id,
+        'employee_id' => $emp->id,
+        'direction' => CallDirection::Outbound,
+        'status' => CallStatus::Ended,
+        'ended_at' => $now->subMinutes(20),
+        'disposition_required' => true,
+        'disposition_saved_at' => null,
+        'pending_reminder_count' => 0,
+        'pending_reminder_claimed_at' => $now->subMinutes(3),
+    ]);
+
+    // Also create a fresh in-flight claim (< 120s old) which must NOT be double-claimed!
+    FollowUp::factory()->create([
+        'branch_id' => $branch->id,
+        'assigned_to' => $emp->id,
+        'queue' => null,
+        'status' => FollowUpStatus::Scheduled,
+        'due_at' => $now->addMinutes(3),
+        'due_reminder_sent_at' => null,
+        'due_reminder_claimed_at' => $now->subSeconds(30),
+    ]);
+
+    $result = app(SendScheduledPushReminders::class)->execute($now);
+
+    expect($result['follow_up_reminders'])->toBe(1)
+        ->and($result['pending_outcome_reminders'])->toBe(1)
+        ->and($staleFollowUp->fresh()->due_reminder_sent_at)->not->toBeNull()
+        ->and($staleFollowUp->fresh()->due_reminder_claimed_at)->toBeNull()
+        ->and($staleCall->fresh()->pending_reminder_count)->toBe(1)
+        ->and($staleCall->fresh()->pending_reminder_claimed_at)->toBeNull();
+});

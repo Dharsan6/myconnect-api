@@ -37,6 +37,7 @@ class FollowUp extends Model
 
     protected $hidden = [
         'due_reminder_sent_at',
+        'due_reminder_claimed_at',
     ];
 
     /**
@@ -51,6 +52,7 @@ class FollowUp extends Model
             'due_at' => 'datetime',
             'completed_at' => 'datetime',
             'due_reminder_sent_at' => 'datetime',
+            'due_reminder_claimed_at' => 'datetime',
         ];
     }
 

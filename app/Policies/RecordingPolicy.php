@@ -13,6 +13,10 @@ class RecordingPolicy
 
     public function viewAny(User $user): bool
     {
+        if (! $user->is_active) {
+            return false;
+        }
+
         if ($user->role === Role::SuperAdmin) {
             return true;
         }
@@ -22,11 +26,16 @@ class RecordingPolicy
 
     public function view(User $user, Recording $recording): bool
     {
+        if (! $user->is_active) {
+            return false;
+        }
+
         if ($user->role === Role::SuperAdmin) {
             return true;
         }
 
         return $user->role === Role::BranchAdmin
+            && $recording->branch_id !== null
             && $this->hasValidBranchAccess($user, $recording->branch_id);
     }
 }

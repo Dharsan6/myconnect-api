@@ -9,6 +9,7 @@ use App\Http\Requests\Auth\ActivateRequest;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Requests\Auth\LogoutRequest;
 use App\Http\Resources\ProfileResource;
+use App\Services\Realtime\TerminateReverbConnections;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
 
@@ -47,7 +48,7 @@ class AuthController extends Controller
         ]);
     }
 
-    public function logout(LogoutRequest $request): Response
+    public function logout(LogoutRequest $request, TerminateReverbConnections $reverbTerminator): Response
     {
         $user = $request->user();
         $validated = $request->validated();
@@ -59,6 +60,10 @@ class AuthController extends Controller
             $user->deviceTokens()
                 ->where('fcm_token', $fcmToken)
                 ->delete();
+        }
+
+        if ($user->tokens()->doesntExist()) {
+            $reverbTerminator->forUser($user->id);
         }
 
         return response()->noContent();

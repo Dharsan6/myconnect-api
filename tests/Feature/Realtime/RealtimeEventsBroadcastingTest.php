@@ -270,3 +270,52 @@ it('does not broadcast rolled-back changes or unassigned branch/organization que
 
     expect(pushedBroadcastEvents())->toBeEmpty();
 });
+
+it('dispatches call.disposition_required when an inbound connected call ends and revokes tokens when user is deactivated', function () {
+    config(['broadcasting.default' => 'reverb']);
+    Queue::fake();
+
+    $branch = Branch::factory()->create();
+    $emp = User::factory()->employee()->create([
+        'branch_id' => $branch->id,
+        'availability' => Availability::OnACall,
+        'is_active' => true,
+    ]);
+    $emp->createToken('android-app');
+    expect($emp->tokens()->count())->toBe(1);
+
+    $inbound = Call::factory()->create([
+        'branch_id' => $branch->id,
+        'employee_id' => $emp->id,
+        'direction' => CallDirection::Inbound,
+        'status' => CallStatus::Answered,
+        'provider_inbound_call_uuid' => 'inbound-aleg-b11-check',
+        'employee_leg_uuid' => 'inbound-bleg-b11-check',
+        'disposition_required' => false,
+        'disposition_saved_at' => null,
+    ]);
+
+    $webhook = WebhookEvent::query()->create([
+        'provider' => 'plivo',
+        'unique_key' => 'plivo:inbound:dial-result:b11-check',
+        'payload' => [
+            'handler' => 'inbound-dial-result',
+            'DialALegUUID' => 'inbound-aleg-b11-check',
+            'DialBLegUUID' => 'inbound-bleg-b11-check',
+            'DialStatus' => 'completed',
+            'DialBLegDuration' => '25',
+        ],
+    ]);
+
+    app(ProcessPlivoCallWebhook::class)->processEvent($webhook->id);
+
+    expect($inbound->fresh()->disposition_required)->toBeTrue()
+        ->and(pushedBroadcastEvents()->filter(fn ($e) => $e instanceof CallDispositionRequired && $e->call->id === $inbound->id)->count())->toBe(1);
+
+    // Deactivating the user must immediately revoke Sanctum tokens and prevent new broadcasts
+    $emp->update(['is_active' => false]);
+    expect($emp->tokens()->count())->toBe(0);
+
+    CallUpdated::dispatch($inbound->fresh());
+    expect(pushedBroadcastEvents()->filter(fn ($e) => $e instanceof CallUpdated && $e->call->id === $inbound->id)->count())->toBe(1); // Only the 1 from processEvent before deactivation
+});

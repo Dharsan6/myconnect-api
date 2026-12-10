@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\ActivityController;
+use App\Http\Controllers\Api\V1\Admin\RecordingController as AdminRecordingController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CallController;
 use App\Http\Controllers\Api\V1\CustomerController;
@@ -50,5 +51,8 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/calls', [CallController::class, 'index']);
         Route::get('/calls/{call}', [CallController::class, 'show'])->whereNumber('call');
         Route::put('/calls/{call}/disposition', [CallController::class, 'saveDisposition'])->whereNumber('call');
+
+        Route::get('/admin/calls/{call}/recording', [AdminRecordingController::class, 'show'])
+            ->whereNumber('call');
     });
 });

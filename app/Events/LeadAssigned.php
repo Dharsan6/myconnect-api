@@ -34,8 +34,8 @@ class LeadAssigned implements ShouldBroadcast
     public function broadcastWhen(): bool
     {
         return $this->isBroadcastingEnabled()
-            && $this->assignedToUserId > 0
-            && $this->lead->assigned_to === $this->assignedToUserId;
+            && $this->lead->assigned_to === $this->assignedToUserId
+            && $this->isEmployeeActiveForBroadcast($this->assignedToUserId);
     }
 
     /**

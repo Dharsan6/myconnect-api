@@ -25,6 +25,29 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Secure Call Recordings & Private Storage (B11)
+    |--------------------------------------------------------------------------
+    |
+    | Recordings stay disabled until PLIVO_RECORDING_ENABLED=true and explicit
+    | organizational consent (PLIVO_RECORDING_CONSENT_CONFIRMED=true) are set.
+    |
+    */
+    'recordings' => [
+        'disk' => env('RECORDINGS_DISK', 's3'),
+        'url_ttl_minutes' => max(1, min(15, (int) env('RECORDINGS_URL_TTL_MINUTES', 5))),
+        'max_bytes' => max(1024, (int) env('RECORDINGS_MAX_BYTES', 52428800)),
+        'download_connect_timeout' => (int) env('RECORDINGS_CONNECT_TIMEOUT', 5),
+        'download_timeout' => (int) env('RECORDINGS_DOWNLOAD_TIMEOUT', 30),
+        'allowed_hosts' => ($hosts = env('PLIVO_RECORDING_ALLOWED_HOSTS', 'media.plivo.com,recordings.plivo.com,s3.amazonaws.com')) !== null
+            ? array_values(array_filter(array_map(static fn (string $h): string => strtolower(trim($h)), explode(',', (string) $hosts))))
+            : [],
+        'retention_days' => ($ret = env('RECORDINGS_RETENTION_DAYS')) !== null && is_numeric($ret) && (int) $ret > 0
+            ? (int) $ret
+            : null,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Trusted Reverse Proxies
     |--------------------------------------------------------------------------
     |

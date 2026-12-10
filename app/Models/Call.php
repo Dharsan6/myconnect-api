@@ -82,6 +82,7 @@ class Call extends Model
         'pending_outcome_pushed_at',
         'pending_reminder_count',
         'last_pending_reminder_at',
+        'pending_reminder_claimed_at',
     ];
 
     /**
@@ -109,6 +110,7 @@ class Call extends Model
             'disposition_saved_at' => 'datetime',
             'pending_outcome_pushed_at' => 'datetime',
             'last_pending_reminder_at' => 'datetime',
+            'pending_reminder_claimed_at' => 'datetime',
         ];
     }
 

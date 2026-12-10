@@ -54,12 +54,13 @@ run_check() {
 }
 
 run_preflight() {
-  log_info "Running Outbound (B6/B7), Inbound (B8), Firebase Push (B9) & Reverb WebSocket (B10) offline preflight checks..."
+  log_info "Running Outbound (B6/B7), Inbound (B8), Firebase Push (B9), Reverb WebSocket (B10) & Recordings (B11) offline preflight checks..."
   "${SCRIPT_DIR}/test-plivo-outbound-acceptance.sh" --preflight
   "${SCRIPT_DIR}/test-plivo-inbound-acceptance.sh" --preflight
   "${SCRIPT_DIR}/setup-firebase.sh" --preflight
   "${SCRIPT_DIR}/setup-reverb.sh" --preflight
-  log_ok "All offline telephony, push & realtime preflight checks passed."
+  "${SCRIPT_DIR}/setup-aws.sh" --preflight
+  log_ok "All offline telephony, push, realtime & recordings preflight checks passed."
 }
 
 run_b7_demo() {
@@ -126,6 +127,7 @@ main() {
       run_b7_demo
       run_preflight
       "${SCRIPT_DIR}/setup-reverb.sh" --demo
+      "${SCRIPT_DIR}/setup-aws.sh" --demo-recording
       ;;
     --interactive)
       run_interactive

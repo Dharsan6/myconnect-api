@@ -10,10 +10,13 @@ source "${SCRIPT_DIR}/lib/common.sh"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/setup-aws.sh [--check | --configure-credentials | --provision-bucket --confirm-billable]
+Usage: scripts/setup-aws.sh [--check | --preflight | --demo-recording | --iam-template | --configure-credentials | --provision-bucket --confirm-billable]
 
 Options:
-  --check                                  Verify AWS CLI, local .env S3 settings, and (if configured) IAM identity & bucket access (read-only).
+  --check                                  Verify AWS CLI, local .env S3/recording settings, and (if configured) IAM identity & bucket access (read-only).
+  --preflight                              Run B11 recording ingestion, SSRF, S3, and admin policy Pest tests using fake S3 storage.
+  --demo-recording                         Run synthetic end-to-end recording webhook -> private ingestion -> admin playback demo (auto-cleaned).
+  --iam-template                           Output least-privilege AWS IAM policy JSON scoped strictly to the configured bucket.
   --configure-credentials                  Securely prompt for AWS IAM keys (hidden secret), region, and bucket name into .env.
   --provision-bucket --confirm-billable    Idempotently create and harden private S3 bucket (Public Access Block, SSE-S3, TLS-only policy).
 EOF
@@ -37,17 +40,27 @@ check_aws() {
   require_cmd aws
   require_env_file
 
-  local region bucket disk key_val secret_val
+  local region bucket disk key_val secret_val rec_enabled rec_consent
   region="$(get_env_value AWS_DEFAULT_REGION)"
   region="${region:-ap-south-1}"
   bucket="$(get_env_value AWS_BUCKET)"
   bucket="${bucket:-myconnect-recordings-private}"
   disk="$(get_env_value RECORDINGS_DISK)"
   disk="${disk:-s3}"
+  rec_enabled="$(get_env_value PLIVO_RECORDING_ENABLED)"
+  rec_enabled="${rec_enabled:-false}"
+  rec_consent="$(get_env_value PLIVO_RECORDING_CONSENT_CONFIRMED)"
+  rec_consent="${rec_consent:-false}"
   key_val="$(get_env_value AWS_ACCESS_KEY_ID)"
   secret_val="$(get_env_value AWS_SECRET_ACCESS_KEY)"
 
-  log_info "AWS S3 local summary: region=${region}, bucket=${bucket}, RECORDINGS_DISK=${disk}"
+  if docker_compose_app_php -r 'require "vendor/autoload.php"; exit(class_exists(\League\Flysystem\AwsS3V3\AwsS3V3Adapter::class) ? 0 : 1);' >/dev/null 2>&1; then
+    log_ok "league/flysystem-aws-s3-v3 driver is installed."
+  else
+    log_warn "league/flysystem-aws-s3-v3 is not installed in vendor autoload."
+  fi
+
+  log_info "AWS S3 & recording summary: region=${region}, bucket=${bucket}, RECORDINGS_DISK=${disk}, PLIVO_RECORDING_ENABLED=${rec_enabled}, PLIVO_RECORDING_CONSENT_CONFIRMED=${rec_consent}"
   log_info "AWS credentials in .env: AWS_ACCESS_KEY_ID=$([[ -n "$key_val" ]] && echo "SET(len=${#key_val})" || echo "EMPTY"), AWS_SECRET_ACCESS_KEY=$([[ -n "$secret_val" ]] && echo "SET(len=${#secret_val})" || echo "EMPTY")"
 
   export_aws_env_from_dotenv
@@ -158,11 +171,71 @@ EOF
   log_ok "Private recordings bucket s3://${bucket} is hardened and ready for B11."
 }
 
+print_iam_template() {
+  require_env_file
+  local bucket
+  bucket="$(get_env_value AWS_BUCKET)"
+  bucket="${bucket:-myconnect-recordings-private}"
+  cat <<EOF
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "MyConnectRecordingsBucketList",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket"
+      ],
+      "Resource": "arn:aws:s3:::${bucket}",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": ["recordings/*"]
+        }
+      }
+    },
+    {
+      "Sid": "MyConnectRecordingsObjectAccess",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": "arn:aws:s3:::${bucket}/recordings/*"
+    }
+  ]
+}
+EOF
+}
+
+run_preflight() {
+  check_backend_prerequisites
+  log_info "Running B11 call recording & admin playback Pest preflight suite (fake S3 storage)..."
+  docker_compose_app_php artisan test tests/Feature/Recordings
+  log_ok "B11 recording preflight suite passed."
+}
+
+run_demo_recording() {
+  check_backend_prerequisites
+  log_info "Running B11 synthetic recording ingestion & admin playback demo (auto-cleaned)..."
+  docker_compose_app_php scripts/demo-recording-flow.php
+  log_ok "B11 synthetic recording demo passed."
+}
+
 main() {
   local mode="${1:---check}"
   case "$mode" in
     --check)
       check_aws
+      ;;
+    --preflight)
+      run_preflight
+      ;;
+    --demo-recording)
+      run_demo_recording
+      ;;
+    --iam-template)
+      print_iam_template
       ;;
     --configure-credentials)
       configure_credentials

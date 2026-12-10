@@ -4,12 +4,14 @@ namespace App\Models;
 
 use App\Enums\Availability;
 use App\Enums\Role;
+use App\Services\Realtime\TerminateReverbConnections;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
@@ -98,5 +100,16 @@ class User extends Authenticatable
     public function deviceTokens(): HasMany
     {
         return $this->hasMany(DeviceToken::class);
+    }
+
+    protected static function booted(): void
+    {
+        static::updated(function (self $user): void {
+            if ($user->wasChanged('is_active') && ! $user->is_active) {
+                $user->tokens()->delete();
+                $userId = $user->id;
+                DB::afterCommit(static fn () => app(TerminateReverbConnections::class)->forUser($userId));
+            }
+        });
     }
 }

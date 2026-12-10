@@ -19,6 +19,8 @@ class PlivoXmlBuilder
     {
         $response = new Response();
 
+        $this->appendConsentVerifiedRecordTag($response, $call);
+
         $dial = $response->addDial([
             'callerId' => $callerId,
             'timeout' => (string) max(5, (int) config('services.plivo.dial_timeout', 30)),
@@ -33,6 +35,33 @@ class PlivoXmlBuilder
         $dial->addNumber($customerPhone);
 
         return (string) $response->toXML(true);
+    }
+
+    private function appendConsentVerifiedRecordTag(Response $response, Call $call): void
+    {
+        if (! (bool) config('services.plivo.recording_enabled', false)) {
+            return;
+        }
+
+        // Require explicit confirmation that recording notice/consent policy is satisfied.
+        if (! (bool) config('services.plivo.recording_consent_confirmed', false)) {
+            return;
+        }
+
+        $format = strtolower((string) config('services.plivo.recording_format', 'mp3')) === 'wav'
+            ? 'wav'
+            : 'mp3';
+
+        $response->addRecord([
+            'action' => $this->urlBuilder->recordingUrl($call),
+            'method' => 'POST',
+            'redirect' => 'false',
+            'recordSession' => 'true',
+            'startOnDialAnswer' => 'true',
+            'fileFormat' => $format,
+            'callbackUrl' => $this->urlBuilder->recordingUrl($call),
+            'callbackMethod' => 'POST',
+        ]);
     }
 
     public function hangup(): string
@@ -79,6 +108,8 @@ class PlivoXmlBuilder
     public function inboundDialEmployee(Call $call, string $callerId, string $employeePhone): string
     {
         $response = new Response();
+
+        $this->appendConsentVerifiedRecordTag($response, $call);
 
         $dial = $response->addDial([
             'callerId' => $callerId,
