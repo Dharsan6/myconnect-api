@@ -1,4 +1,4 @@
-FROM php:8.3-fpm
+FROM php:8.3-fpm AS base
 
 ARG USER_ID=1000
 ARG GROUP_ID=1000
@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxml2-dev \
     libzip-dev \
     libicu-dev \
+    libcurl4-openssl-dev \
     && docker-php-ext-install -j$(nproc) \
         pdo_mysql \
         mbstring \
@@ -22,6 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         gd \
         zip \
         intl \
+        curl \
         sockets \
         opcache \
     && pecl install redis \
@@ -39,3 +41,13 @@ RUN chown -R www-data:www-data /var/www/html
 
 EXPOSE 9000
 CMD ["php-fpm"]
+
+# Production is self-contained: code and Composer dependencies are baked into the image.
+FROM base AS production
+
+COPY --chown=www-data:www-data . /var/www/html
+RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader \
+    && chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache
+
+# The local Compose stack bind-mounts the checkout over this target.
+FROM base AS development

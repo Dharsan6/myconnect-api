@@ -3,14 +3,14 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: production
     container_name: myconnect-prod-app
     restart: unless-stopped
     working_dir: /var/www/html
     env_file:
       - .env
     volumes:
-      - .:/var/www/html
-      - ./docker/php/local.ini:/usr/local/etc/php/conf.d/local.ini:ro
+      - app_storage:/var/www/html/storage
     healthcheck:
       test: ["CMD-SHELL", "php -r 'exit(@fsockopen(\"127.0.0.1\", 9000) ? 0 : 1);'"]
       interval: 15s
@@ -26,7 +26,9 @@ services:
       - myconnect-prod
 
   nginx:
-    image: nginx:1.27-alpine
+    build:
+      context: .
+      dockerfile: docker/nginx/Dockerfile
     container_name: myconnect-prod-nginx
     restart: unless-stopped
     ports:
@@ -35,8 +37,6 @@ services:
     environment:
       API_DOMAIN: ${API_DOMAIN:-localhost}
     volumes:
-      - .:/var/www/html:ro
-      - ./docker/nginx/production.conf.template:/etc/nginx/templates/default.conf.template:ro
       - certbot_www:/var/www/certbot:ro
       - certbot_conf:/etc/letsencrypt:ro
     healthcheck:
@@ -78,12 +78,14 @@ services:
     image: redis:7-alpine
     container_name: myconnect-prod-redis
     restart: unless-stopped
-    command: redis-server --appendonly yes
+    command: /bin/sh -c 'redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"'
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD to a strong secret in .env}
     # Never publish Redis port 6379 publicly in production
     volumes:
       - redis_prod_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
       interval: 10s
       timeout: 3s
       retries: 10
@@ -94,6 +96,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: production
     container_name: myconnect-prod-worker
     restart: unless-stopped
     working_dir: /var/www/html
@@ -101,7 +104,7 @@ services:
       - .env
     command: php artisan queue:work redis --sleep=3 --tries=3 --backoff=15 --max-time=3600
     volumes:
-      - .:/var/www/html
+      - app_storage:/var/www/html/storage
     healthcheck:
       test: ["CMD-SHELL", "kill -0 1 >/dev/null 2>&1 || exit 1"]
       interval: 30s
@@ -119,6 +122,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: production
     container_name: myconnect-prod-reverb
     restart: unless-stopped
     working_dir: /var/www/html
@@ -127,7 +131,7 @@ services:
     command: php artisan reverb:start --host=0.0.0.0 --port=8080
     # Proxied externally only over TLS WSS via nginx:443
     volumes:
-      - .:/var/www/html
+      - app_storage:/var/www/html/storage
     healthcheck:
       test: ["CMD-SHELL", "php -r 'exit(@fsockopen(\"127.0.0.1\", 8080) ? 0 : 1);'"]
       interval: 20s
@@ -145,6 +149,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: production
     container_name: myconnect-prod-scheduler
     restart: unless-stopped
     working_dir: /var/www/html
@@ -152,7 +157,7 @@ services:
       - .env
     command: /bin/sh -c "while true; do php artisan schedule:run --verbose --no-interaction; sleep 60; done"
     volumes:
-      - .:/var/www/html
+      - app_storage:/var/www/html/storage
     healthcheck:
       test: ["CMD-SHELL", "kill -0 1 >/dev/null 2>&1 || exit 1"]
       interval: 30s
@@ -167,6 +172,7 @@ services:
       - myconnect-prod
 
 volumes:
+  app_storage:
   mysql_prod_data:
   redis_prod_data:
   certbot_www:

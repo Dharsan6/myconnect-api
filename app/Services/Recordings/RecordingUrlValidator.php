@@ -20,6 +20,17 @@ class RecordingUrlValidator
 
     public function validate(string $url): string
     {
+        return $this->validateWithResolution($url)['url'];
+    }
+
+    /**
+     * Resolve an approved source once so the caller can pin its HTTP connection
+     * to the inspected public address and avoid a DNS-rebinding second lookup.
+     *
+     * @return array{url: string, host: string, ips: list<string>}
+     */
+    public function validateWithResolution(string $url): array
+    {
         $trimmed = trim($url);
         if ($trimmed === '') {
             throw new InvalidArgumentException('Recording URL is empty.');
@@ -57,7 +68,7 @@ class RecordingUrlValidator
                 throw new InvalidArgumentException('Recording URL IP address is private or reserved.');
             }
 
-            return $trimmed;
+            return ['url' => $trimmed, 'host' => $host, 'ips' => [$host]];
         }
 
         $ips = $this->resolveHostIps($host);
@@ -71,7 +82,7 @@ class RecordingUrlValidator
             }
         }
 
-        return $trimmed;
+        return ['url' => $trimmed, 'host' => $host, 'ips' => $ips];
     }
 
     public function redactUrlForLog(string $url): string

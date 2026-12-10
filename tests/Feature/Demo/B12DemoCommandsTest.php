@@ -118,10 +118,22 @@ it('clears pending outcomes via demo:reset-calls without deleting CRM leads or u
         'disposition_saved_at' => null,
     ]);
 
+    $realPending = Call::factory()->create([
+        'branch_id' => $branch->id,
+        'employee_id' => $emp1->id,
+        'client_request_id' => 'real-call-must-remain-unchanged',
+        'direction' => CallDirection::Outbound,
+        'status' => CallStatus::Ended,
+        'disposition_required' => true,
+        'disposition_saved_at' => null,
+    ]);
+
     $this->artisan("demo:reset-calls {$emp1->id}")->assertExitCode(0);
 
     expect($pendingCall1->fresh()->disposition_required)->toBeFalse()
         ->and($pendingCall1->fresh()->disposition_saved_at)->not->toBeNull()
+        ->and($realPending->fresh()->disposition_required)->toBeTrue()
+        ->and($realPending->fresh()->disposition_saved_at)->toBeNull()
         ->and($emp1->fresh()->availability)->toBe(Availability::Available)
         ->and($otherEmpPending->fresh()->disposition_required)->toBeTrue();
 });
@@ -129,21 +141,29 @@ it('clears pending outcomes via demo:reset-calls without deleting CRM leads or u
 it('prepares and cleans up isolated synthetic demo workspace records via demo:prepare', function () {
     $branch = Branch::factory()->create(['code' => 'BLR']);
     Team::factory()->create(['branch_id' => $branch->id]);
+    $secondBranch = Branch::factory()->create(['code' => 'MUM']);
+    Team::factory()->create(['branch_id' => $secondBranch->id]);
 
     // Existing non-prep employee must never be deleted during cleanup
     $existingEmp = User::factory()->employee()->create(['branch_id' => $branch->id]);
 
     $this->artisan("demo:prepare --branch={$branch->id}")->assertExitCode(0);
-    $prepUser = User::query()->where('email', 'demo.prep.emp@myconnect.test')->first();
+    $prepUser = User::query()->where('email', 'demo.prep.branch.'.$branch->id.'@myconnect.test')->first();
     expect($prepUser)->not->toBeNull()
         ->and(Call::query()->where('employee_id', $prepUser->id)->pendingOutcome()->count())->toBe(1);
 
     // Repeating is idempotent
     $this->artisan("demo:prepare --branch={$branch->id}")->assertExitCode(0);
-    expect(User::query()->where('email', 'demo.prep.emp@myconnect.test')->count())->toBe(1);
+    expect(User::query()->where('email', 'demo.prep.branch.'.$branch->id.'@myconnect.test')->count())->toBe(1);
+
+    // A second branch receives independent synthetic records; the first branch is never moved.
+    $this->artisan("demo:prepare --branch={$secondBranch->id}")->assertExitCode(0);
+    expect($prepUser->fresh()->branch_id)->toBe($branch->id)
+        ->and(User::query()->where('email', 'demo.prep.branch.'.$secondBranch->id.'@myconnect.test')->value('branch_id'))->toBe($secondBranch->id);
 
     // Cleanup removes ONLY demo-prep records
     $this->artisan('demo:prepare --cleanup')->assertExitCode(0);
-    expect(User::query()->where('email', 'demo.prep.emp@myconnect.test')->first())->toBeNull()
+    expect(User::query()->where('email', 'demo.prep.branch.'.$branch->id.'@myconnect.test')->first())->toBeNull()
+        ->and(User::query()->where('email', 'demo.prep.branch.'.$secondBranch->id.'@myconnect.test')->first())->toBeNull()
         ->and(User::query()->whereKey($existingEmp->id)->first())->not->toBeNull();
 });

@@ -31,9 +31,8 @@ validate_prod_stack() {
   log_ok "docker-compose.prod.yml schema validated."
 
   if [[ -f "${REPO_ROOT}/.env.production.example" ]]; then
-    if ! (cd "$REPO_ROOT" && docker compose -f docker-compose.prod.yml run --rm --no-deps -T -e API_DOMAIN=api.example.com nginx /bin/sh -c "envsubst '\${API_DOMAIN}' < /etc/nginx/templates/default.conf.template > /tmp/nginx-check.conf && nginx -t -c /etc/nginx/nginx.conf >/dev/null 2>&1 || true" 2>/dev/null); then
-      log_info "Skipped offline nginx TLS cert syntax check (expected when LetsEncrypt certs are not yet mounted)."
-    fi
+    (cd "$REPO_ROOT" && docker compose -f docker-compose.prod.yml run --rm --no-deps -T -e API_DOMAIN=api.example.com nginx /bin/sh -c "envsubst '\${API_DOMAIN}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf && sed -i -e 's/listen 443 ssl;/listen 8088;/' -e '/^[[:space:]]*ssl_/d' /etc/nginx/conf.d/default.conf && nginx -t >/dev/null")
+    log_ok "Production Nginx template syntax validated without requiring a live TLS certificate."
   fi
 }
 

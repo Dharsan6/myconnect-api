@@ -54,6 +54,14 @@ Test backups safely locally without uploading:
 ./scripts/backup-db-s3.sh --dry-run
 ```
 
+Restore is deliberately guarded because it replaces the configured database. First take and verify a current backup, then select one exact key (never a wildcard):
+
+```bash
+./scripts/restore-db-s3.sh --from-s3 db/myconnect-YYYYMMDDTHHMMSSZ.sql.gz --confirm-restore
+docker compose -f docker-compose.prod.yml exec -T app php artisan migrate --force
+curl -fsS https://api.your-domain.example/api/v1/health
+```
+
 ---
 
 ## 4. Exact Plivo Console Webhook URLs (Production HTTPS)

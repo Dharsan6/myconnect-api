@@ -14,14 +14,14 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Safely clears active or pending-outcome calls for a single employee in local/testing
- * environments so a demo can start from an unblocked call state without touching CRM data.
+ * Safely clears explicitly tagged synthetic demo calls for a single employee in local/testing
+ * environments. Real call history and pending outcomes are intentionally never modified.
  */
 class DemoResetCalls extends Command
 {
     protected $signature = 'demo:reset-calls
         {userId : Target employee user ID}
-        {--delete-synthetic : Delete only explicitly tagged synthetic demo calls (client_request_id demo-% or sim-%)}';
+        {--delete-synthetic : Delete explicitly tagged synthetic demo calls instead of resetting them}';
 
     protected $description = 'Clear pending outcomes and active demo calls for one employee (local/testing only)';
 
@@ -48,18 +48,22 @@ class DemoResetCalls extends Command
                 /** @var User $employee */
                 $employee = User::query()->whereKey($userId)->lockForUpdate()->firstOrFail();
 
-                $deletedSynthetic = 0;
-                if ($deleteSynthetic) {
-                    $syntheticCalls = Call::query()
+                $syntheticCalls = static function () use ($employee) {
+                    return Call::query()
                         ->where('employee_id', $employee->id)
                         ->where(function ($q): void {
                             $q->where('client_request_id', 'like', 'demo-%')
                                 ->orWhere('client_request_id', 'like', 'sim-%');
-                        })
+                        });
+                };
+
+                $deletedSynthetic = 0;
+                if ($deleteSynthetic) {
+                    $callsToDelete = $syntheticCalls()
                         ->lockForUpdate()
                         ->get();
 
-                    foreach ($syntheticCalls as $call) {
+                    foreach ($callsToDelete as $call) {
                         $call->delete();
                         $deletedSynthetic++;
                     }
@@ -67,8 +71,7 @@ class DemoResetCalls extends Command
 
                 $nowUtc = CarbonImmutable::now('UTC');
 
-                $clearedPending = Call::query()
-                    ->where('employee_id', $employee->id)
+                $clearedPending = $syntheticCalls()
                     ->where('disposition_required', true)
                     ->whereNull('disposition_saved_at')
                     ->update([
@@ -78,8 +81,7 @@ class DemoResetCalls extends Command
                         'notes' => 'Cleared via demo:reset-calls',
                     ]);
 
-                $clearedActive = Call::query()
-                    ->where('employee_id', $employee->id)
+                $clearedActive = $syntheticCalls()
                     ->where(function ($q): void {
                         $q->whereIn('status', [
                             CallStatus::Reserved->value,
@@ -101,7 +103,18 @@ class DemoResetCalls extends Command
                         'disposition_required' => false,
                     ]);
 
-                if ($employee->availability === Availability::OnACall) {
+                $hasRealActiveCall = Call::query()
+                    ->where('employee_id', $employee->id)
+                    ->where('client_request_id', 'not like', 'demo-%')
+                    ->where('client_request_id', 'not like', 'sim-%')
+                    ->whereIn('status', [
+                        CallStatus::Reserved->value,
+                        CallStatus::Connecting->value,
+                        CallStatus::Answered->value,
+                    ])
+                    ->exists();
+
+                if ($employee->availability === Availability::OnACall && ! $hasRealActiveCall) {
                     $employee->forceFill(['availability' => Availability::Available])->save();
                 }
 

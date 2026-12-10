@@ -27,9 +27,11 @@ issue_cert() {
 
   cd "$REPO_ROOT"
   log_info "Temporarily starting Nginx in HTTP ACME bootstrap mode for ${domain}..."
-  docker compose -f docker-compose.prod.yml run --rm --service-ports -d \
+  local bootstrap_id
+  bootstrap_id="$(docker compose -f docker-compose.prod.yml run --service-ports -d \
     -v "${REPO_ROOT}/docker/nginx/production-http-bootstrap.conf.template:/etc/nginx/templates/default.conf.template:ro" \
-    nginx >/dev/null
+    nginx)"
+  trap 'docker rm -f "'"$bootstrap_id"'" >/dev/null 2>&1 || true' RETURN
 
   docker run --rm \
     -v myconnect-api_certbot_www:/var/www/certbot \
@@ -38,7 +40,9 @@ issue_cert() {
     --webroot-path=/var/www/certbot \
     -d "$domain" --email "$email" --agree-tos --no-eff-email --non-interactive
 
-  log_ok "Issued TLS certificate for ${domain}. Now run './scripts/deploy-prod.sh --deploy'."
+  docker rm -f "$bootstrap_id" >/dev/null
+  trap - RETURN
+  log_ok "Issued TLS certificate for ${domain}. Bootstrap Nginx was stopped; now run './scripts/deploy-prod.sh --deploy'."
 }
 
 renew_cert() {

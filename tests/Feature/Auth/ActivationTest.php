@@ -114,6 +114,31 @@ it('rejects an expired activation code', function () {
         ->assertJsonPath('error.code', 'VALIDATION_FAILED');
 });
 
+it('does not activate a disabled employee or consume its one-time code', function () {
+    $branch = Branch::factory()->create();
+    $employee = User::factory()->employee()->unactivated()->create([
+        'branch_id' => $branch->id,
+        'email' => 'disabled-activate@myconnect.test',
+        'is_active' => false,
+    ]);
+    $code = ActivationCode::factory()->create([
+        'user_id' => $employee->id,
+        'code_hash' => Hash::make('DISABLED1'),
+        'expires_at' => now()->addHours(72),
+    ]);
+
+    $this->postJson('/api/v1/auth/activate', [
+        'employee_identifier' => $employee->email,
+        'activation_code' => 'DISABLED1',
+        'password' => 'StrongPass123',
+    ])->assertValidResponse(422)
+        ->assertJsonPath('error.code', 'VALIDATION_FAILED');
+
+    expect($employee->fresh()->password)->toBeNull()
+        ->and($code->fresh()->used_at)->toBeNull()
+        ->and($employee->tokens()->count())->toBe(0);
+});
+
 it('rejects a reused activation code and prevents concurrent reuse', function () {
     $branch = Branch::factory()->create();
     $employee = User::factory()->employee()->unactivated()->create([

@@ -56,6 +56,16 @@ if ($dbPass === '' || $dbPass === 'secret' || str_starts_with($dbPass, 'CHANGE_M
     $errors[] = 'DB_PASSWORD must be replaced with a non-default strong secret.';
 }
 
+$dbRootPass = $vars['DB_ROOT_PASSWORD'] ?? '';
+if ($dbRootPass === '' || $dbRootPass === 'secret' || str_starts_with($dbRootPass, 'CHANGE_ME')) {
+    $errors[] = 'DB_ROOT_PASSWORD must be replaced with a non-default strong secret.';
+}
+
+$redisPass = $vars['REDIS_PASSWORD'] ?? '';
+if ($redisPass === '' || strtolower($redisPass) === 'null' || $redisPass === 'secret' || str_starts_with($redisPass, 'CHANGE_ME')) {
+    $errors[] = 'REDIS_PASSWORD must be replaced with a non-default strong secret.';
+}
+
 $reverbSecret = $vars['REVERB_APP_SECRET'] ?? '';
 if ($reverbSecret === '' || str_contains($reverbSecret, 'local-') || str_starts_with($reverbSecret, 'CHANGE_ME')) {
     $errors[] = 'REVERB_APP_SECRET must be replaced with a unique production secret.';

@@ -39,6 +39,27 @@ it('attaches X-Request-Id correlation headers and rejects malformed header injec
     expect(Str::isUuid((string) $res3->headers->get('X-Request-Id')))->toBeTrue();
 });
 
+it('allows only configured browser origins for API and Reverb authorization CORS preflight', function () {
+    config(['cors.allowed_origins' => ['https://app.example.test']]);
+
+    $this->withHeaders([
+        'Origin' => 'https://app.example.test',
+        'Access-Control-Request-Method' => 'POST',
+        'Access-Control-Request-Headers' => 'Authorization, Content-Type',
+    ])->call('OPTIONS', '/api/v1/auth/login')
+        ->assertOk()
+        ->assertHeader('Access-Control-Allow-Origin', 'https://app.example.test');
+
+    $this->withHeaders([
+        'Origin' => 'https://untrusted.example.test',
+        'Access-Control-Request-Method' => 'POST',
+    ])->call('OPTIONS', '/broadcasting/auth')
+        ->assertOk()
+        // A single configured origin is emitted consistently; it must never
+        // reflect the untrusted Origin value back to the browser.
+        ->assertHeader('Access-Control-Allow-Origin', 'https://app.example.test');
+});
+
 it('rate limits POST /api/v1/calls after 10 attempts per minute per user with 429 RATE_LIMITED', function () {
     Queue::fake();
 

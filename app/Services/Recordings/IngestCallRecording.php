@@ -77,7 +77,7 @@ class IngestCallRecording
         }
 
         try {
-            $safeUrl = $this->urlValidator->validate($sourceUrl);
+            $validatedSource = $this->urlValidator->validateWithResolution($sourceUrl);
         } catch (InvalidArgumentException $e) {
             $this->markFailed($recordingId, 'unsafe_source_url');
             Log::warning('Rejected unsafe recording download URL', [
@@ -98,14 +98,25 @@ class IngestCallRecording
         $connectTimeout = max(1, (int) config('myconnect.recordings.download_connect_timeout', 5));
         $downloadTimeout = max(2, (int) config('myconnect.recordings.download_timeout', 30));
 
+        if (! defined('CURLOPT_RESOLVE')) {
+            throw new RuntimeException('Recording download requires the cURL DNS-pinning capability.');
+        }
+
         try {
             $response = Http::connectTimeout($connectTimeout)
                 ->timeout($downloadTimeout)
                 ->withOptions([
                     'allow_redirects' => false,
                     'sink' => $tempPath,
+                    // Preserve the HTTPS host/SNI while pinning the connection to
+                    // addresses that were just allowlist and public-range validated.
+                    'curl' => [
+                        CURLOPT_RESOLVE => [
+                            $validatedSource['host'].':443:'.implode(',', $validatedSource['ips']),
+                        ],
+                    ],
                 ])
-                ->get($safeUrl);
+                ->get($validatedSource['url']);
 
             $status = $response->status();
             if ($status >= 300 && $status < 400) {

@@ -36,9 +36,13 @@ server {
     charset utf-8;
     client_max_body_size 40M;
 
+    resolver 127.0.0.11 ipv6=off valid=10s;
+    set $php_upstream app;
+    set $reverb_upstream reverb:8080;
+
     # Reverb WebSocket & Pusher HTTP endpoints over WSS
     location ~ ^/apps? {
-        proxy_pass http://reverb:8080;
+        proxy_pass http://$reverb_upstream;
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
         proxy_set_header Scheme $scheme;
@@ -67,7 +71,7 @@ server {
     }
 
     location ~ \.php$ {
-        fastcgi_pass app:9000;
+        fastcgi_pass $php_upstream:9000;
         fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
         include fastcgi_params;
         fastcgi_hide_header X-Powered-By;

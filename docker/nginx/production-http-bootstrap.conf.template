@@ -2,6 +2,9 @@ server {
     listen 80;
     server_name ${API_DOMAIN};
 
+    resolver 127.0.0.11 ipv6=off valid=10s;
+    set $php_upstream app;
+
     location /.well-known/acme-challenge/ {
         root /var/www/certbot;
     }
@@ -18,7 +21,7 @@ server {
 
     location ~ \.php$ {
         root /var/www/html/public;
-        fastcgi_pass app:9000;
+        fastcgi_pass $php_upstream:9000;
         fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
         include fastcgi_params;
         fastcgi_hide_header X-Powered-By;

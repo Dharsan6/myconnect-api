@@ -34,6 +34,12 @@ class ActivateEmployeeAction
                 $this->failActivation();
             }
 
+            // Disabled accounts must never be reactivated with an old code.
+            // Keep the generic activation-code response to avoid leaking account state.
+            if (! $user->is_active) {
+                $this->failActivation();
+            }
+
             $candidateCodes = ActivationCode::query()
                 ->where('user_id', $user->id)
                 ->whereNull('used_at')

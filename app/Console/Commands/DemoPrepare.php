@@ -63,7 +63,7 @@ class DemoPrepare extends Command
 
         $summary = BranchScope::withoutBranchScope(function () use ($branch, $team, $generatedPassword): array {
             return DB::transaction(function () use ($branch, $team, $generatedPassword): array {
-                $employee = User::query()->where('email', 'demo.prep.emp@myconnect.test')->first();
+                $employee = User::query()->where('email', $this->demoEmail($branch->id))->first();
                 if ($employee === null) {
                     $extension = $this->findFreeExtension();
                     $employee = User::query()->create([
@@ -71,11 +71,11 @@ class DemoPrepare extends Command
                         'branch_id' => $branch->id,
                         'team_id' => $team?->id,
                         'name' => 'Demo Prep Employee',
-                        'email' => 'demo.prep.emp@myconnect.test',
+                        'email' => $this->demoEmail($branch->id),
                         'employee_code' => 'DPR'.$extension,
                         'password' => $generatedPassword,
                         'extension' => $extension,
-                        'registered_phone' => '+919000099101',
+                        'registered_phone' => $this->demoPhone($branch->id, 1),
                         'availability' => Availability::Available,
                         'is_active' => true,
                     ]);
@@ -90,17 +90,17 @@ class DemoPrepare extends Command
                 }
 
                 $customer = Customer::query()->firstOrCreate(
-                    ['branch_id' => $branch->id, 'phone' => '+919800099101'],
+                    ['branch_id' => $branch->id, 'phone' => $this->demoPhone($branch->id, 1)],
                     [
                         'name' => 'Demo Prep Prospect',
-                        'email' => 'prospect.demo@example.invalid',
+                        'email' => "prospect.demo.branch{$branch->id}@example.invalid",
                         'city' => $branch->city,
                         'tags' => ['demo-prep'],
                     ],
                 );
 
                 $assignedLead = Lead::query()->firstOrCreate(
-                    ['branch_id' => $branch->id, 'customer_id' => $customer->id, 'source' => 'demo-prep'],
+                    ['branch_id' => $branch->id, 'customer_id' => $customer->id, 'source' => "demo-prep-{$branch->id}"],
                     [
                         'assigned_to' => $employee->id,
                         'status' => LeadStatus::New,
@@ -111,17 +111,17 @@ class DemoPrepare extends Command
                 );
 
                 $unassignedCustomer = Customer::query()->firstOrCreate(
-                    ['branch_id' => $branch->id, 'phone' => '+919800099102'],
+                    ['branch_id' => $branch->id, 'phone' => $this->demoPhone($branch->id, 2)],
                     [
                         'name' => 'Demo Prep Queue Prospect',
-                        'email' => 'queue.demo@example.invalid',
+                        'email' => "queue.demo.branch{$branch->id}@example.invalid",
                         'city' => $branch->city,
                         'tags' => ['demo-prep'],
                     ],
                 );
 
                 $unassignedLead = Lead::query()->firstOrCreate(
-                    ['branch_id' => $branch->id, 'customer_id' => $unassignedCustomer->id, 'source' => 'demo-prep-queue'],
+                    ['branch_id' => $branch->id, 'customer_id' => $unassignedCustomer->id, 'source' => "demo-prep-queue-{$branch->id}"],
                     [
                         'assigned_to' => null,
                         'status' => LeadStatus::New,
@@ -131,7 +131,7 @@ class DemoPrepare extends Command
                 );
 
                 $followUp = FollowUp::query()->firstOrCreate(
-                    ['branch_id' => $branch->id, 'assigned_to' => $employee->id, 'callback_phone' => '+919800099101', 'notes' => 'demo-prep-followup'],
+                    ['branch_id' => $branch->id, 'assigned_to' => $employee->id, 'callback_phone' => $this->demoPhone($branch->id, 1), 'notes' => "demo-prep-followup-{$branch->id}"],
                     [
                         'queue' => null,
                         'lead_id' => $assignedLead->id,
@@ -145,7 +145,7 @@ class DemoPrepare extends Command
                 $pendingCall = Call::query()->updateOrCreate(
                     [
                         'employee_id' => $employee->id,
-                        'client_request_id' => 'demo-prep-pending-'.$employee->id,
+                        'client_request_id' => "demo-prep-pending-{$branch->id}-{$employee->id}",
                     ],
                     [
                         'branch_id' => $branch->id,
@@ -201,19 +201,35 @@ class DemoPrepare extends Command
     {
         BranchScope::withoutBranchScope(function (): void {
             DB::transaction(function (): void {
-                $emp = User::query()->where('email', 'demo.prep.emp@myconnect.test')->first();
-                if ($emp !== null) {
-                    Call::query()->where('employee_id', $emp->id)->delete();
-                    FollowUp::query()->where('assigned_to', $emp->id)->where('notes', 'demo-prep-followup')->delete();
-                    $emp->tokens()->delete();
+                $employees = User::query()
+                    ->where('email', 'like', 'demo.prep.branch.%@myconnect.test')
+                    ->get();
+
+                foreach ($employees as $employee) {
+                    Call::query()
+                        ->where('employee_id', $employee->id)
+                        ->where('client_request_id', 'like', 'demo-prep-%')
+                        ->delete();
+                    FollowUp::query()
+                        ->where('assigned_to', $employee->id)
+                        ->where('notes', 'like', 'demo-prep-followup-%')
+                        ->delete();
+                    $employee->tokens()->delete();
+                    $employee->delete();
                 }
 
-                Lead::query()->whereIn('source', ['demo-prep', 'demo-prep-queue'])->delete();
-                Customer::query()->whereIn('phone', ['+919800099101', '+919800099102'])->delete();
+                Lead::query()->where('source', 'like', 'demo-prep-%')->delete();
 
-                if ($emp !== null) {
-                    $emp->delete();
-                }
+                Customer::query()
+                    ->where(function ($q): void {
+                        $q->where('email', 'like', 'prospect.demo.branch%@example.invalid')
+                            ->orWhere('email', 'like', 'queue.demo.branch%@example.invalid');
+                    })
+                    ->whereDoesntHave('leads')
+                    ->whereDoesntHave('calls')
+                    ->whereDoesntHave('followUps')
+                    ->whereDoesntHave('interactions')
+                    ->delete();
             });
         });
 
@@ -233,5 +249,15 @@ class DemoPrepare extends Command
         }
 
         throw new \RuntimeException('No free extension available for demo:prepare.');
+    }
+
+    private function demoEmail(int $branchId): string
+    {
+        return "demo.prep.branch.{$branchId}@myconnect.test";
+    }
+
+    private function demoPhone(int $branchId, int $slot): string
+    {
+        return '+9198'.str_pad((string) (($branchId * 10) + $slot), 8, '0', STR_PAD_LEFT);
     }
 }

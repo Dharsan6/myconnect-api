@@ -4,6 +4,7 @@ namespace App\Actions\Auth;
 
 use App\Models\User;
 use Illuminate\Auth\AuthenticationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 
 class LoginEmployeeAction
@@ -24,18 +25,21 @@ class LoginEmployeeAction
         string $password,
         ?string $deviceName = null,
     ): array {
-        $user = $this->findUserByIdentifier->execute($employeeIdentifier);
+        return DB::transaction(function () use ($employeeIdentifier, $password, $deviceName): array {
+            // Locking serializes login with account deactivation, whose model hook revokes tokens.
+            $user = $this->findUserByIdentifier->execute($employeeIdentifier, lockForUpdate: true);
 
-        if ($user === null || $user->password === null || ! Hash::check($password, $user->password)) {
-            throw new AuthenticationException('Invalid credentials.');
-        }
+            if ($user === null || ! $user->is_active || $user->password === null || ! Hash::check($password, $user->password)) {
+                throw new AuthenticationException('Invalid credentials.');
+            }
 
-        $tokenName = trim((string) $deviceName) !== '' ? trim((string) $deviceName) : 'mobile';
-        $token = $user->createToken($tokenName)->plainTextToken;
+            $tokenName = trim((string) $deviceName) !== '' ? trim((string) $deviceName) : 'mobile';
+            $token = $user->createToken($tokenName)->plainTextToken;
 
-        return [
-            'token' => $token,
-            'user' => $user->load(['branch', 'team']),
-        ];
+            return [
+                'token' => $token,
+                'user' => $user->load(['branch', 'team']),
+            ];
+        });
     }
 }

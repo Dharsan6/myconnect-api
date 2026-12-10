@@ -17,3 +17,9 @@ Schedule::command('webhooks:recover-orphaned')
     ->everyMinute()
     ->withoutOverlapping()
     ->runInBackground();
+
+// This command safely no-ops until a positive retention period is configured.
+Schedule::command('recordings:purge-expired')
+    ->dailyAt('03:30')
+    ->withoutOverlapping()
+    ->runInBackground();

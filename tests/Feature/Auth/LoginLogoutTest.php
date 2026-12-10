@@ -89,6 +89,24 @@ it('rejects incorrect credentials and unactivated accounts with the same generic
         ->toBe($unknown->json('error.message'));
 });
 
+it('rejects a disabled employee login without issuing a new token', function () {
+    $branch = Branch::factory()->create();
+    $employee = User::factory()->employee()->create([
+        'branch_id' => $branch->id,
+        'email' => 'disabled-login@myconnect.test',
+        'password' => Hash::make('CorrectPass123'),
+        'is_active' => false,
+    ]);
+
+    $this->postJson('/api/v1/auth/login', [
+        'employee_identifier' => $employee->email,
+        'password' => 'CorrectPass123',
+    ])->assertValidResponse(401)
+        ->assertJsonPath('error.code', 'UNAUTHENTICATED');
+
+    expect($employee->tokens()->count())->toBe(0);
+});
+
 it('rate limits login attempts after 5 tries per minute per IP and normalized identifier', function () {
     $branch = Branch::factory()->create();
     User::factory()->employee()->create([
