@@ -554,3 +554,16 @@ Validate the shared OpenAPI contract (`contract/openapi.yaml`) with Spectator:
 ```bash
 docker compose exec app php artisan spectator:validate --spec=openapi.yaml
 ```
+
+---
+
+## Automated Integration Setup & Preflight Scripts
+
+Use the unified guided assistant under `scripts/` to validate local prerequisites, run the automated B7 Postman proof, harden and launch ngrok tunnels, configure Plivo Voice Applications, and prepare Firebase/AWS credentials for B9–B11:
+
+```bash
+./scripts/setup-integrations.sh --all-safe
+./scripts/setup-integrations.sh --interactive
+```
+
+See [docs/integrations-setup.md](docs/integrations-setup.md) for full details and safety rules (`PLIVO_LIVE_ENABLED=false` default, internal route guards, zero premature billing).
