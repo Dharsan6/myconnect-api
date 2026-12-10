@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Contracts\PlivoClient;
+use App\Contracts\PushNotifier;
 use App\Models\Call;
 use App\Models\Customer;
 use App\Models\FollowUp;
@@ -15,6 +16,8 @@ use App\Policies\FollowUpPolicy;
 use App\Policies\InteractionPolicy;
 use App\Policies\LeadPolicy;
 use App\Policies\RecordingPolicy;
+use App\Services\Push\FirebasePushNotifier;
+use App\Services\Push\NullPushNotifier;
 use App\Services\Telephony\LivePlivoClient;
 use App\Services\Telephony\NullPlivoClient;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -37,6 +40,14 @@ class AppServiceProvider extends ServiceProvider
             }
 
             return $app->make(NullPlivoClient::class);
+        });
+
+        $this->app->bind(PushNotifier::class, function ($app): PushNotifier {
+            if ((bool) config('services.firebase.live_enabled', false)) {
+                return $app->make(FirebasePushNotifier::class);
+            }
+
+            return $app->make(NullPushNotifier::class);
         });
     }
 

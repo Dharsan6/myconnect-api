@@ -33,6 +33,7 @@
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
         <env name="PLIVO_LIVE_ENABLED" value="false"/>
+        <env name="FIREBASE_LIVE_ENABLED" value="false"/>
         <env name="MYCONNECT_WEB_DEMO_ENABLED" value="false"/>
     </php>
 </phpunit>

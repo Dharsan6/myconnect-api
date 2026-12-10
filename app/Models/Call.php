@@ -79,6 +79,9 @@ class Call extends Model
         'dial_started_at',
         'b_leg_reconciled_at',
         'missed_call_processed_at',
+        'pending_outcome_pushed_at',
+        'pending_reminder_count',
+        'last_pending_reminder_at',
     ];
 
     /**
@@ -95,6 +98,7 @@ class Call extends Model
             'initiation_attempts' => 'integer',
             'ivr_attempts' => 'integer',
             'duration_seconds' => 'integer',
+            'pending_reminder_count' => 'integer',
             'initiation_claimed_at' => 'datetime',
             'dial_started_at' => 'datetime',
             'b_leg_reconciled_at' => 'datetime',
@@ -103,6 +107,8 @@ class Call extends Model
             'answered_at' => 'datetime',
             'ended_at' => 'datetime',
             'disposition_saved_at' => 'datetime',
+            'pending_outcome_pushed_at' => 'datetime',
+            'last_pending_reminder_at' => 'datetime',
         ];
     }
 

@@ -35,6 +35,10 @@ class FollowUp extends Model
         'source_call_id',
     ];
 
+    protected $hidden = [
+        'due_reminder_sent_at',
+    ];
+
     /**
      * @return array<string, string>
      */
@@ -46,6 +50,7 @@ class FollowUp extends Model
             'reason' => FollowUpReason::class,
             'due_at' => 'datetime',
             'completed_at' => 'datetime',
+            'due_reminder_sent_at' => 'datetime',
         ];
     }
 

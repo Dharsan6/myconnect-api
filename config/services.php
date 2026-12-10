@@ -51,4 +51,9 @@ return [
         'inbound_dial_timeout' => (int) env('PLIVO_INBOUND_DIAL_TIMEOUT', 25),
     ],
 
+    'firebase' => [
+        'live_enabled' => filter_var(env('FIREBASE_LIVE_ENABLED', false), FILTER_VALIDATE_BOOL),
+        'credentials' => env('FIREBASE_CREDENTIALS'),
+    ],
+
 ];

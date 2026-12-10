@@ -51,10 +51,11 @@ run_check() {
 }
 
 run_preflight() {
-  log_info "Running Outbound (B6/B7) & Inbound (B8) offline preflight checks (zero real calls)..."
+  log_info "Running Outbound (B6/B7), Inbound (B8) & Firebase Push (B9) offline preflight checks (zero real calls/pushes)..."
   "${SCRIPT_DIR}/test-plivo-outbound-acceptance.sh" --preflight
   "${SCRIPT_DIR}/test-plivo-inbound-acceptance.sh" --preflight
-  log_ok "All offline telephony preflight checks passed."
+  "${SCRIPT_DIR}/setup-firebase.sh" --preflight
+  log_ok "All offline telephony & push preflight checks passed."
 }
 
 run_b7_demo() {

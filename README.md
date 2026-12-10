@@ -567,3 +567,18 @@ Use the unified guided assistant under `scripts/` to validate local prerequisite
 ```
 
 See [docs/integrations-setup.md](docs/integrations-setup.md) for full details and safety rules (`PLIVO_LIVE_ENABLED=false` default, internal route guards, zero premature billing).
+
+---
+
+## Firebase Push Notifications & Scheduled Reminders (B9)
+
+- **Package & Provider**: `kreait/laravel-firebase` (`kreait/firebase-php` FCM HTTP v1 API via OAuth 2.0 service account JSON; disabled locally by default with `FIREBASE_LIVE_ENABLED=false`).
+- **Payload Contract**: High-priority Android **data-only** messages containing strictly `{ "type": "<lead_assigned|follow_up_due|missed_call|pending_outcome|inbound_call>", "id": "<record_id>" }` — zero personal information.
+- **Scheduler**: `notifications:send-reminders` runs every minute (`follow_up_due` once within 5 min before `due_at`; `pending_outcome` hourly after 15 min, max 3 times per call).
+- **Setup & Testing**:
+  ```bash
+  ./scripts/setup-firebase.sh --check
+  ./scripts/setup-firebase.sh --preflight
+  ./scripts/setup-firebase.sh --demo-fake
+  ```
+  See [docs/firebase-b9-setup.md](docs/firebase-b9-setup.md) for Firebase installation, live acceptance steps, scheduler cron notes, and Member A Android integration.
